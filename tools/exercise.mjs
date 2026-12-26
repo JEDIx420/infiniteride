@@ -1,6 +1,12 @@
 import {writeFile} from 'node:fs/promises'
 
 export async function exercise({page,snap,action,dir,assert,host,mobile}){
+  const kit=await page.evaluate(async()=>{
+    const {kit}=rideQA.app
+    return {ok:await kit.ready,skin:kit.skin,error:kit.error,clips:kit.clips}
+  })
+  console.log('model',kit)
+  assert.ok(kit.ok&&kit.skin&&kit.clips.length>=12)
   const click=async id=>{
     const handle=await page.waitForSelector('#'+id+':enabled',{visible:true,timeout:5000})
     await (mobile?handle.tap():handle.click())

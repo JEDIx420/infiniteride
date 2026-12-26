@@ -724,7 +724,23 @@ export function createTourer() {
   const restingCase = group(body,'Case by stool',-.269,.178,.096);
   restingCase.rotation.z=-.12;
   for (const mesh of packed.children) restingCase.add(mesh.clone());
-  let previous = 0, spin = 0, phase = 0;
+  const sockets={}
+  function socket(parent,name,...offset){sockets[name]=group(parent,'Socket '+name,...offset)}
+  socket(fork,'frontAxle');socket(rear,'rearAxle');socket(frame,'saddle',0,.81,.137)
+  socket(frame,'pillion',0,.897,.668);socket(frame,'stand',-.256,.031,.354)
+  socket(frame,'helmetSeat',0,.965,.173);socket(frame,'camera',-.305,.722,.611)
+  socket(frame,'laptopSleeve',.305,.722,.611)
+  socket(helmet,'visor',0,0,-.169);socket(packed,'strap',0,.38,.023)
+  socket(guitar,'soundboard',0,.139,-.113);socket(guitar,'fretboard',0,.62,-.098)
+  socket(desk.getObjectByName('Table'),'keyboard',0,.758,-.52)
+  for(const s of sides){
+    const name=s<0?'left':'right'
+    socket(fork,name+'Grip',.302*s,.644,.309)
+    socket(frame,name+'Peg',s*.219,.405,.306)
+    socket(frame,name+'Pannier',s*.296,.674,.684)
+  }
+  const lid=desk.getObjectByName('Laptop lid')
+  let opened=0,previous = 0, spin = 0, phase = 0;
   function pose({walking = false, speed = 0, steer = 0, lean = 0, stride = 0, time = 0,
                  braking = false, playing = false, working = false, pluck = 0, frontTravel=0, rearTravel=0, bootSide=-1, seated=false, pluckString=2.5, pluckDirection=1, frets=[]} = {}) {
     const dt = THREE.MathUtils.clamp(time-previous,0,.12);
@@ -778,6 +794,8 @@ export function createTourer() {
     head.rotation.set(-.14 + .025*sin(time*1.7),.28 + .07*cos(time*.8),.035);
     if (atDesk) head.rotation.set(-.069, .035*cos(time), .012);
     desk.visible = sitting;
+    opened=atDesk?Math.min(1,opened+dt*1.8):0;
+    lid.rotation.x=1.52-1.74*THREE.MathUtils.smoothstep(opened,0,1);
     packed.visible = harness.visible = !offDuty;
     guitar.visible = playingNow;
     for (let i=0;i<2;i++) {
@@ -817,5 +835,5 @@ export function createTourer() {
     }
   }
   pose();
-  return {bike,rider,pose};
+  return {bike,rider,pose,sockets};
 }

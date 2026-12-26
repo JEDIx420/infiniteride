@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.js'
+import { productionKit } from './model-kit.js'
 import { createTourer } from './tourer.js'
 import { createLandscape } from './landscape.js'
 import { hospitality,local,obstacle,platform,seat } from './places.js'
@@ -16,6 +17,7 @@ export function setup(canvas,user,photo=async()=>{}) {
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(50,1,.048,3650)
   const light=atmosphere(scene,renderer)
   const land=createLandscape(scene,user.seed,user.generator),model=createTourer({software:!gl})
+  const kit=gl?productionKit(model):null
   const buildings=hospitality(scene,land,user,photo)
   scene.add(model.bike,model.rider)
   const under=shadow(true),feet=shadow(false)
@@ -121,6 +123,7 @@ export function setup(canvas,user,photo=async()=>{}) {
       attack,pluckString:attack?.string,pluckDirection:attack?.direction,frets:attack?.frets,seated:!!venue&&playing,
       bootSide:state.bootSide??-1,visitorDistance:camera.position.distanceTo(model.bike.position),
       frontTravel:bike.frontTravel??0,rearTravel:bike.rearTravel??0})
+    kit?.update(camera.position.distanceTo(model.bike.position))
     light(state,camera,user,time,x,h,z,yaw,venue||state.shelter>.6)
     renderer.render(scene,camera)
     if(user.quality==='auto'&&dt>.001&&gl){
@@ -129,5 +132,5 @@ export function setup(canvas,user,photo=async()=>{}) {
       if(drag>50&&scale>.74){scale-=.1;drag=0;resize()}
     }else if(user.quality!=='auto'&&scale!==1){scale=1;resize()}
   }
-  return {draw,land,refresh,blocked,visible,resize,renderer,scene,camera,model,height}
+  return {draw,land,refresh,blocked,visible,resize,renderer,scene,camera,model,height,kit}
 }
