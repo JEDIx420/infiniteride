@@ -9,9 +9,9 @@ export const frameKey=(p,id)=>tripKey(p)+':image:'+id
 export const mapKey=p=>p.generator===1 ? legacy : tripKey(p)
 export const newTrip=(n=seed,generator=2)=>({
   schema:3,seed:n,generator,catalogue:1,world:worldId(n,generator),revision:0,
-  x:0,z:0,yaw:0,km:0,fuel:100,cash:18000,hour:7.4,day:1,workHours:0,
+  x:0,z:0,yaw:0,km:0,fuel:100,cash:18000,hour:7.12,day:1,workHours:0,
   gigs:0,shots:[],places:{},receipts:{},muted:false,quality:'auto',
-  walking:false,walk:{x:0,z:0,yaw:0},steering:1,roll:0,reduced:false,
+  walking:false,walk:{x:0,z:0,yaw:0},steering:1,roll:.10,assist:true,reduced:false,
   leftHand:false,clock:180,weather:'auto',shoulder:1,volume:.85
 })
 const pose=p=>p&&['x','z','yaw'].every(k=>Number.isFinite(p[k]) && Math.abs(p[k])<1e11)

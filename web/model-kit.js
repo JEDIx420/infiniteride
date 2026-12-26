@@ -41,15 +41,21 @@ function fitArm(body,scene,side){
 
 export function productionKit(model){
   const body=model.rider.getObjectByName('Balance')
-  let near,far,previous=false,arms=[]
-  const kit={detail:'procedural',clips:[],update(distance){
+  let near,far,previous='tourer',arms=[]
+  // At speed, retain the silhouette, seams, lamps and luggage closest to the camera.
+  const hero=/^Frame . (Woven textile|Tail lamp)|^Full face helmet|^Quilted cover|^Guitar case|^Jacket|^Case ties|^Rear wheel . Woven/
+  const kit={detail:'procedural',clips:[],update(distance,riding=false){
     if(!near)return
-    const away=!!far&&distance>(previous?18:23)
-    if(previous!==away){
-      for(const [mesh,geo] of (away?far:near))if(mesh===model.bike||model.bike.getObjectById(mesh.id))mesh.geometry=geo
-      previous=away
+    const away=!!far&&distance>(previous==='distant'?18:23)
+    const tier=away?'distant':far&&riding&&distance>3.8?'chase':'tourer'
+    if(previous!==tier){
+      for(const [mesh,geo] of near){
+        const coarse=tier==='chase'?!hero.test(mesh.name):away&&model.bike.getObjectById(mesh.id)
+        mesh.geometry=coarse?far.get(mesh):geo
+      }
+      previous=tier
     }
-    kit.detail=away?'distant':'tourer'
+    kit.detail=tier
     for(const bend of arms)bend()
   }}
   const asset=name=>new URL('./model/'+name+'.glb',import.meta.url).href

@@ -18,10 +18,19 @@ const TORQUE = [[0, 12], [1700, 16], [3400, 21], [5400, 25],
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi));
 const damp = (x, target, rate, dt) => x + (target - x) * -Math.expm1(-rate * dt);
 
+// Map signed thumb displacement or a stick to controls.turn. Keep full lock
+// available even with gentle sensitivity. Replays already contain mapped input.
+export function steeringInput(value, sensitivity = 1) {
+  if (!Number.isFinite(value) || Math.abs(value) <= .04) return 0;
+  const travel = (Math.min(1, Math.abs(value)) - .04) / .96;
+  const gain = Number.isFinite(sensitivity) ? clamp(sensitivity, .4, 1.5) : 1;
+  return Math.sign(value) * travel / (travel + (1 - travel) / gain);
+}
+
 export function createBike() {
   return {
     x: 0, z: 0, yaw: 0, speed: 0, lean: 0, steer: 0, rpm: IDLE, gear: 1,
-    pitch: 0, pitchRate: 0, rollRate: 0, throttle: 0, bar: 0, shiftTime: 0,
+    pitch: 0, pitchRate: 0, rollRate: 0, throttle: 0, bar: 0, shiftTime: 0, cornerHold: 0,
     acceleration: 0, lateral: 0, traction: 0, yawRate: 0, brake: 0,
     torque: 0, load: 0, slip: 0, grade: 0, camber: 0, wetness: 0, asphalt: 1,
     frontLoad: STATIC_FRONT, frontGrip: 0, rearGrip: 0, frontTraction: 0, rearTraction: 0,
@@ -90,19 +99,31 @@ function grip(previous, mu, asphalt, wet, dt) {
 }
 
 function corner(b, turn, speed, side, bank, dt) {
-  b.bar = damp(b.bar, turn, 15, dt);
+  // Ease into pressure, follow a change of direction faster, and let go
+  // promptly. A single filter here handles both taps and analogue pressure.
+  const easing = Math.abs(turn) < Math.abs(b.bar) || turn * b.bar < 0;
+  b.bar = damp(b.bar, turn, easing ? 56 : 30, dt);
+  if (!turn && Math.abs(b.bar) < .0001) b.bar = 0;
   const v2 = speed * speed, divisor = Math.max(v2, .001);
   const limit = Math.min(LOCK * v2, 8.05);
   const lo = Math.max(-limit, bank - side), hi = Math.min(limit, bank + side);
   const demand = b.bar * (b.bar < 0 ? -lo : hi);
   const targetLean = Math.atan(demand / G);
-  b.rollRate += (175 * (targetLean - b.lean) - 25 * b.rollRate) * dt;
-  b.rollRate = clamp(b.rollRate, -2.45, 2.45);
+  b.rollRate += (560 * (targetLean - b.lean) - 39 * b.rollRate) * dt;
+  b.rollRate = clamp(b.rollRate, -4.6, 4.6);
   b.lean = clamp(b.lean + b.rollRate * dt, -.70, .70);
-  // Initial countersteer fades as lean catches up. At walking pace the bars set the arc.
-  const counter = (targetLean - b.lean) * 4.1 * clamp((speed - 4) / 6, 0, 1);
-  const weight = clamp((speed - 2) / 4, 0, 1);
-  b.lateral = clamp(demand + weight * (G * Math.tan(b.lean) - demand) - counter, lo, hi);
+  // The short opposite push starts roll. As the rider picks the bike up,
+  // follow the bars back towards centre instead of adding another yaw impulse.
+  const entering = demand * b.lean >= 0 && Math.abs(targetLean) > Math.abs(b.lean);
+  // Tie the push to rising input, so crossing upright during a linked S-bend
+  // cannot trigger a second kick halfway through the change of direction.
+  const push = clamp((Math.abs(turn) - Math.abs(b.bar)) * 3.6, 0, 1);
+  const counter = entering ? (targetLean - b.lean) * 3.4 * push * clamp((speed - 5) / 5, 0, 1) : 0;
+  const weight = clamp((speed - 3) / 4, 0, 1);
+  const rollForce = G * Math.tan(b.lean);
+  const returning = demand * b.lean < 0 ? 0 : demand;
+  const target = entering ? rollForce - counter : returning + .20 * (rollForce - returning);
+  b.lateral = clamp(demand + weight * (target - demand), lo, hi);
   const curve = b.lateral / divisor;
   b.steer = speed < .05 ? b.bar * .53 : Math.atan(WHEELBASE * curve);
   return curve;
@@ -124,6 +145,8 @@ function suspension(b, incline, transfer, frontBump, rearBump, dt) {
  * Advance one fixed physics tick. Positive turn and lean mean left.
  * Grade is rise / horizontal run looking forward. Positive speed faces -Z
  * at yaw zero. Positions stay in world metres even when rendering rebases.
+ * controls.assist (0–1) eases drive and entry speed in sustained turns.
+ * It never chooses a heading. Omit for manual speed control.
  */
 export function stepBike(b, controls, dt = STEP) {
   const { land, reverse = false } = controls;
@@ -152,7 +175,8 @@ export function stepBike(b, controls, dt = STEP) {
   b.wetness = clamp(controls.wetness ?? 0, 0, 1);
   b.frontGrip = grip(b.frontGrip, front?.grip, frontPaved, b.wetness, dt);
   b.rearGrip = grip(b.rearGrip, rear?.grip, asphalt, b.wetness, dt);
-  const turn = clamp(controls.turn ?? 0, -1, 1);
+  const turn = Number.isFinite(controls.turn) ? clamp(controls.turn, -1, 1) : 0;
+  const assist = Number.isFinite(controls.assist) ? clamp(controls.assist, 0, 1) : 0;
   const brake = clamp(controls.brake ?? 0, 0, 1);
   const gas = brake || reverse ? 0 : clamp(controls.throttle ?? 0, 0, 1);
   const incline = Math.atan(grade);
@@ -162,7 +186,16 @@ export function stepBike(b, controls, dt = STEP) {
   b.brake = brake || (reverse && b.speed > 0 ? .61 : 0);
   const v = b.speed;
   const speed = Math.abs(v);
-  const drive = driveForce(b, gas, dt) / MASS;
+  // A quick correction must not cause a brake jab. Read sustained pressure,
+  // then roll off the throttle approaching a tight bend. Full straight-line
+  // performance and deliberate rider braking remain independent of this aid.
+  const pressure = assist * clamp((Math.abs(turn) - .22) / .78, 0, 1);
+  b.cornerHold = pressure && v > 0 && !brake && !reverse
+    ? damp(b.cornerHold, pressure, pressure > b.cornerHold ? 6 : 20, dt) : 0;
+  const tightness = clamp((b.cornerHold - .32) / .68, 0, 1);
+  const entrySpeed = 12 + 42 * (1 - tightness) ** 2;
+  const coast = b.cornerHold * clamp((speed - entrySpeed + 3) / 3, 0, 1);
+  const drive = driveForce(b, gas * (1 - coast), dt) / MASS;
   const rolling = (asphalt ? 0.015 : 0.070) * G;
   const aero = 0.5 * 1.225 * 0.425 * speed * speed / MASS;
   const pushing = v < 0 || (reverse && v === 0);
@@ -184,8 +217,16 @@ export function stepBike(b, controls, dt = STEP) {
   b.frontLoad = damp(b.frontLoad, STATIC_FRONT + transfer, 22, dt);
   const f = b.frontGrip * normal * b.frontLoad;
   const r = b.rearGrip * normal * (1 - b.frontLoad);
+  if (speed > entrySpeed && b.cornerHold > 0) {
+    const trail = Math.min((speed - entrySpeed) * .72, (f + r) * .37) * b.cornerHold;
+    requested = Math.min(requested, -trail);
+    b.brake = trail / 8.2;
+  }
   const driving = requested > 0 && !pushing;
-  const longitudinal = clamp(requested, -.90 * (f + r), driving ? .99 * r : .9 * (f + r));
+  // Reserve a portion of the rear contact patch for cornering, especially
+  // when a thumb is holding full throttle through a low-grip bend.
+  const reserve = pressure * Math.abs(b.bar) * clamp((speed - 2) / 4, 0, 1);
+  const longitudinal = clamp(requested, -.90 * (f + r), driving ? (.99 - .59 * reserve) * r : .9 * (f + r));
   const fx = driving ? 0 : longitudinal * f / (f + r);
   const rx = longitudinal - fx;
   const fy = Math.sqrt(Math.max(0, f * f - fx * fx));

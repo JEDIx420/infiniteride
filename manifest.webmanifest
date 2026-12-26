@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Infinite Ride",
+  "short_name": "Infinite Ride",
+  "description": "Tour the Western Ghats by motorcycle, play your guitar and photograph the road.",
+  "scope": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0a1516",
+  "theme_color": "#0a1516",
+  "icons": [
+    {"src": "./web/art/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "./web/art/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "./web/art/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
