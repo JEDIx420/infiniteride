@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c1717">
+<title>Infinite Ride · Western Ghats</title>
+<link rel="icon" href="./web/mark.svg">
+<link rel="stylesheet" href="./web/style.css">
+</head>
+<body data-mode="intro">
+<canvas id="scene" aria-label="Free roaming motorcycle ride through the Western Ghats"></canvas>
+<div id="shade"></div>
+<section id="intro">
+  <div class="sig"><img src="./web/mark.svg" alt="">THE WESTERN GHATS</div>
+  <h1>Infinite<br><em>Ride</em></h1>
+  <p>One bike. A camera. A guitar.</p>
+  <button id="start" class="primary" disabled>Preparing the road…</button>
+  <p id="error" role="alert"></p>
+</section>
+<header id="tools" hidden>
+ <button id="map" title="Local map · M" aria-label="Local map"><svg viewBox="0 0 24 24"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3ZM9 2v17m6-14v17"/></svg></button>
+ <div><strong id="region">Western Ghats</strong><small id="clock"></small></div>
+ <span class="space"></span>
+ <button id="music" title="Guitar · G" aria-label="Play guitar"><svg viewBox="0 0 24 24"><path d="m13 10 7-7 1 1-7 7m-3-3c-3-2-3 2-5 2-6 0-4 11 2 11 4 0 3-4 5-5 4-1 4-5 1-5"/><circle cx="9" cy="14" r="1.5"/><path d="m5 16 3 3m10-16 3 3"/></svg></button>
+ <button id="photo" title="Camera · C" aria-label="Camera"><svg viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V7q0-1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg></button>
+ <button id="pause" title="Pause · Esc" aria-label="Pause"><svg viewBox="0 0 24 24"><path stroke-width="3" d="M8 4v16M16 4v16"/></svg></button>
+</header>
+<section id="dash" hidden>
+ <svg viewBox="0 0 132 132"><circle cx="66" cy="66" r="57" pathLength="100"/><circle id="revs" cx="66" cy="66" r="57" pathLength="100"/></svg>
+ <b id="speed">0</b><small>KM/H</small><span id="gear">1</span>
+</section>
+<div id="foot" hidden></div>
+<div id="prompt" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<nav id="move" hidden>
+  <div class="steer"><button data-key="KeyA" aria-label="Turn left">‹</button><button data-key="KeyD" aria-label="Turn right">›</button></div>
+  <div class="pedals"><button data-key="KeyS" aria-label="Brake or back up" id="brake">Brake</button><button data-key="KeyW" aria-label="Go" id="go">Ride</button></div>
+</nav>
+<div id="actions" hidden><button id="mount"></button><button id="visit" class="primary" hidden></button></div>
+<aside id="overlay" hidden>
+ <section id="panel" role="dialog" aria-modal="true" aria-labelledby="heading">
+   <div class="row"><span class="eyebrow" id="label"></span><span class="space"></span><button class="close" aria-label="Close" id="close">×</button></div>
+   <h2 id="heading"></h2><div id="content"></div>
+ </section>
+</aside>
+<section id="finder" hidden>
+ <div class="row"><small>PHOTO MODE</small><span class="space"></span><button class="close" aria-label="Put camera away" id="putaway">×</button></div>
+ <div class="grid"></div>
+ <div id="lens"><button id="wide" aria-label="Zoom out">−</button><button id="shutter" aria-label="Take photo"></button><button id="zoom" aria-label="Zoom in">+</button></div>
+</section>
+<section id="guitar" hidden>
+ <div class="row"><em id="gig"></em><span class="space"></span><button class="close" id="pack" aria-label="Put guitar away">×</button></div>
+ <div id="chords"></div>
+ <div id="strings" aria-label="Sweep or pluck guitar strings"></div>
+ <div id="strum"><button id="down">↓ Strum</button><button id="up">↑ Strum</button><span class="space"></span><small id="playHint">1–6 chords · Q to Y pick · ↑ ↓ strum</small></div>
+</section>
+<script type="module" src="./web/main.js"></script>
+</body></html>
