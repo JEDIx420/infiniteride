@@ -86,3 +86,22 @@ test('suspension preserves wheel contact and boot clearance',()=>{
     for(const side of ['Left','Right'])assert.ok(low(rider.getObjectByName(side+' boot'))>.065)
   }
 })
+
+test('both mounting sides clear the saddle with a planted boot and finite sockets',()=>{
+  const {rider,bike,pose,sockets}=createTourer(),v=new THREE.Vector3()
+  assert.equal(Object.keys(sockets).length,19)
+  for(const bootSide of [-1,1])for(const reverse of [false,true])for(let i=0;i<=120;i++){
+    const off=reverse?1-i/120:i/120,side=bootSide*.405*THREE.MathUtils.smoothstep(off,.08,.56)
+    const step=THREE.MathUtils.smoothstep(off,.53,1)
+    pose({walking:!reverse,off,side,step,bootSide})
+    rider.position.x=THREE.MathUtils.lerp(side,bootSide*1.48,step)
+    rider.updateMatrixWorld();bike.updateMatrixWorld()
+    for(const socket of Object.values(sockets))assert.ok(socket.matrixWorld.elements.every(Number.isFinite))
+    rider.getObjectByName(bootSide===1?'Left boot':'Right boot').getWorldPosition(v)
+    if(Math.abs(v.x)<.18)assert.ok(v.y>=.91)
+    for(const limb of ['Left ','Right ']){
+      assert.ok(rider.getObjectByName(limb+'thigh').scale.y<.448)
+      assert.ok(rider.getObjectByName(limb+'sleeve').scale.y<.319)
+    }
+  }
+})

@@ -741,7 +741,7 @@ export function createTourer() {
   }
   const lid=desk.getObjectByName('Laptop lid')
   let opened=0,previous = 0, spin = 0, phase = 0;
-  function pose({walking = false, speed = 0, steer = 0, lean = 0, stride = 0, time = 0,
+  function pose({off=null,side=0,step=0,walking = false, speed = 0, steer = 0, lean = 0, stride = 0, time = 0,
                  braking = false, playing = false, working = false, pluck = 0, frontTravel=0, rearTravel=0, bootSide=-1, seated=false, pluckString=2.5, pluckDirection=1, frets=[]} = {}) {
     const dt = THREE.MathUtils.clamp(time-previous,0,.12);
     previous = time;
@@ -756,13 +756,15 @@ export function createTourer() {
     phase = (phase + dt * stride * 3.68) % TAU;
     const gait = offDuty ? 0 : Math.min(1,abs(stride)/1.9);
     const stop = 1-THREE.MathUtils.smoothstep(abs(travel),.3,2.5);
-    frame.rotation.z = walking ? .091 : lean;
+    const transfer=off!=null,S=(a,b)=>THREE.MathUtils.smoothstep(off,a,b)
+    const rock=transfer?sin(PI*S(.06,.71)):0
+    frame.rotation.z = transfer?.091*S(.04,.4):walking ? .091 : lean;
     // Loaded rear tyre has a broader crown than the front. Match both
     // contact patches to the local pavement plane through the lean range.
     const upright = Math.max(.7,cos(frame.rotation.z));
     frame.position.y = .061 * (1-upright);
     rear.position.y = .306 + .042 * (1-upright) / upright;
-    fork.rotation.y = walking ? .19 : .53*steer;
+    fork.rotation.y = transfer?.19*S(.08,.45):walking ? .19 : .53*steer;
     frontWheel.rotation.x = -spin/.293;
     rearWheel.rotation.x = -spin/.306;
     f.mats.lamp.emissiveIntensity = braking && !walking ? 3.4 : .84;
@@ -786,8 +788,13 @@ export function createTourer() {
       torso.position.set(0,.519,.015);
       torso.rotation.set((playingNow?-.067:-.202) + .012*sin(time*2),0,0);
     }
+    if(transfer){
+      body.rotation.set(0,0,0);body.position.y=0
+      torso.position.set(0,.911+.046*S(.11,.52)-.021*rock-.018*sin(TAU*step)**2-.027*S(.39,.55)*(1-S(.56,.7)),.176*(1-S(.4,.7)))
+      torso.rotation.set(-.43+.383*S(.38,.7)-.16*rock,.24*bootSide*rock,-.105*bootSide*rock)
+    }
     helmet.rotation.set(-torso.rotation.x*.89,walking ? 0 : .14*steer,walking ? 0 : -.46*lean);
-    stand.visible = walking;
+    stand.visible = transfer?off>.08:walking;
     stowed.visible = offDuty;
     helmet.visible = !offDuty;
     head.visible = offDuty;
@@ -820,10 +827,24 @@ export function createTourer() {
         if (s === bootSide || speed < 0) ankle.lerp(V(s*.245,.074,.129),stop);
         hand = V(.302*s,.644,.309).applyQuaternion(fork.quaternion).add(fork.position);
       }
-      solve(legs[i],hip,ankle,V(s*(walking ? .047 : .48),.1,-1));
+      if(transfer){
+        // Hold the planted boot, release the outside grip, sweep over
+        // the saddle and then step clear. Same trajectory in reverse.
+        const plant=s===bootSide,q=S(.1,.58),pulse=sin(TAU*step),release=plant?S(.33,.64):S(.08,.37)
+        ankle=plant?V(s*.245-side,.074,.129).lerp(V(.132*s,.074,0),S(.46,.65)):V(.219*s,.405,.306).lerp(V(.132*s,.074,0),q)
+        if(!plant){
+          ankle.y+=(.58+.33*q)*S(.065,.245)*(1-S(.436,.618))
+          ankle.x+=s*.153*sin(TAU*q)
+          ankle.z=.306*(1-S(.4,.61))+.024*sin(PI*q)
+        }
+        ankle.x+=.132*bootSide*pulse;ankle.y+=.104*Math.max(0,(plant?1:-1)*pulse)
+        hand=V(.302*s,.644,.309).applyQuaternion(fork.quaternion).add(fork.position).applyQuaternion(frame.quaternion);hand.x-=side
+        hand.lerp(V(.263*s,.826,-.053+.106*s*pulse),release);hand.y+=.203*sin(PI*release)
+      }
+      solve(legs[i],hip,ankle,V(s*(transfer?.48-.433*S(.38,.7):walking?.047:.48),transfer?.1+.65*rock:.1,-1));
       solve(arms[i],shoulder,hand,playingNow&&s>0 ? V(1,sitting?.468:.17,-1) : atDesk ? V(s,.28,.63) : walking ? V(s*.32,-.48,1) : V(s*.42,-1,.267));
       legs[i].end.rotation.x = walking ? -.18*arc : -.14*(1-stop);
-      arms[i].end.rotation.x = walking ? -1.24 : -.23;
+      arms[i].end.rotation.x = transfer?-.23-1.01*S(.1,.67):walking ? -1.24 : -.23;
       arms[i].end.visible = !offDuty;
       arms[i].bare.visible = offDuty;
       arms[i].bare.position.copy(hand);

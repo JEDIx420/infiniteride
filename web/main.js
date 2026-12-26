@@ -62,6 +62,7 @@ function resetInput(){
   s.stride=0;s.braking=false
 }
 function mode(next){
+  s.change=null
   if(savedUrl){URL.revokeObjectURL(savedUrl);savedUrl=''}
   if(s.mode==='guitar')instrument.stop?.()
   resetInput();s.mode=next;document.body.dataset.mode=next
@@ -210,6 +211,7 @@ function map(){
   paintMap()
 }
 function mount(){
+  if(s.change!=null)return
   if(s.walking){
     if(dist(w,b)>3)return notify('Walk closer to your bike')
     s.walking=false
@@ -225,6 +227,10 @@ function mount(){
     b.speed=b.lean=b.rollRate=b.bar=b.throttle=b.steer=0
   }
   audio.effect?.('zip');back()
+  Object.assign(prevW,w);Object.assign(prevB,b)
+  const x=(w.x-b.x)*Math.cos(b.yaw)-(w.z-b.z)*Math.sin(b.yaw)
+  s.bootSide=Math.sign(x)||-1
+  s.change=!user.reduced&&Math.abs(x)>.55?time:null
 }
 function meter(){
   $('meter').textContent=Math.round(12/Math.tan(s.zoom*Math.PI/360))+' mm · '+(s.ev>0?'+':'')+s.ev.toFixed(1)+' EV'
@@ -439,6 +445,10 @@ scene.addEventListener('webglcontextrestored',()=>{lost=false;app.resize();resum
 const down=(...codes)=>codes.some(k=>keys.has(k)||[...held.values()].includes(k))
 const prevB={},prevW={},visualBike={},visualWalk={}
 function physics(dt){
+  if(s.change!=null){
+    if(time-s.change<1.22)return
+    s.change=null
+  }
   const turn=(+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight'))
   const forward=down('KeyW','ArrowUp'),reverse=down('KeyS','ArrowDown')
   if(s.mode==='camera'){
