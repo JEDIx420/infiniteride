@@ -1,0 +1,23 @@
+{
+  "median": 16.699999999999818,
+  "p95": 16.700000000000273,
+  "p99": 16.800000000000182,
+  "memory": {
+    "geometries": 102,
+    "textures": 17
+  },
+  "render": {
+    "frame": 224,
+    "calls": 119,
+    "triangles": 802476,
+    "points": 0,
+    "lines": 0
+  },
+  "scene": {
+    "tiles": 25,
+    "queued": 0,
+    "pending": false,
+    "revision": 1
+  },
+  "bytes": 2405823
+}

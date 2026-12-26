@@ -1,14 +1,52 @@
 # Infinite Ride
 
-You have a full tank, enough money, a camera, a laptop and a guitar. Somewhere past the next bend, a café owner is putting out chairs. You can play for the regulars tonight, stay until the rain stops or keep riding.
+Ride out after the rain in the Western Ghats. Find a place to stop, photograph the valley or get a table facing the road. Pick a song of your own on the veranda. There is no finish line.
 
-**[Start here · Codex team prompt](docs/CODEX.md)**  ·  [Production plan](docs/build-plan.md)  ·  [Reference drawings](docs/references.md)  ·  [Agent skills](.agents/skills/)  ·  [Libraries and tutorials](docs/research.md)
+![Browser capture of the road to B-Side](docs/review/chase.jpg)
 
-![Side and rear views of the loaded crimson 310-class tourer and rider, with luggage study](docs/concepts/tourer-sheet.png)
+## Play locally
 
-## What to build
+Use Node 22 or newer. The client and tests have no npm install step.
 
-A premium 3D motorcycle travel game that runs as a static site on GitHub Pages. Ride through a changing landscape for ten real days in one direction, turn anywhere, park and keep exploring on foot. Only the places you travel through appear on your map. Photography, busking and café work are choices. There is always enough to keep going.
+```sh
+git clone --branch production/ghats https://github.com/JEDIx420/infiniteride.git
+cd infiniteride
+npm start
+```
+
+Open [the local game](http://127.0.0.1:8080/infiniteride/). WebGL 2 provides the full scene. The CPU preview shares the simulation and has reduced visual effects. A static server is required for modules and workers.
+
+## A first ride
+
+The first journey uses seed 247. B-Side is on your left about 45 m up the road. Ease off early, brake, and park before the bend. Walk up the steps and look back at your bike. At the junction ahead, turn east toward the reservoir or follow the twisting road north. There is no paid activity required to continue.
+
+| Action | Keyboard or pointer |
+| --- | --- |
+| Ride and walk | W or ↑ to go, A and D or arrows to turn. Space brakes. S slows and backs up. Shift runs on foot. |
+| Look around | Drag the scene. Use the camera settings for shoulder and roll. |
+| Park or mount | E at a stop or near the parked motorcycle |
+| Visit | F on foot by an entrance |
+| Photograph | C on foot, drag to aim, adjust the lens and exposure, then use the shutter |
+| Practice | G on foot. For a paid set, enter through the venue menu. |
+| Guitar | 1–6 choose a chord. Q W E R T Y pick strings. ↑ and ↓ strum. Shift mutes. Sweep the strings with a pointer, scroll a trackpad, or select Tap. |
+| Local map and settings | M opens the explored area. Esc closes the current activity or pauses. |
+
+Your browser holds the bike and walking positions, map, wallet, memories and photographs. Use **Pause → Saved journeys** to export before clearing storage, changing origins or switching devices. The JSON includes your photographs. Treat it as private. A new journey keeps the previous one separate. Recovery at the motorcycle and roadside fuel are free.
+
+## Build and verify
+
+```sh
+npm test
+RIDE_ENDURANCE=1 npm test
+node tools/traverse.mjs --resume
+npm run package -- --verify
+```
+
+The packaging command uses Git, tar and zip. It builds from committed HEAD and prints the location of a clean source snapshot, the static site and a Pages ZIP. Only `index.html`, `.nojekyll` and `web/` belong at the root of the Pages artifact. No external service, secrets or CDN are needed. Packaging does not publish a site.
+
+Read [the measured results and remaining release gates](docs/release.md) for browser checks, the model turntable, references and asset provenance. The [Godot study](project.godot) remains separate from the browser game.
+
+## Production references
 
 | What the team needs | Where to find it |
 | --- | --- |
@@ -19,11 +57,3 @@ A premium 3D motorcycle travel game that runs as a static site on GitHub Pages. 
 | Procedural geography, roads, scenery and fog of discovery | [World engineering](docs/world.md) |
 | Lean, grip, control inputs and a ten-day distance test | [Riding model](docs/dynamics.md) |
 | Work assignments, milestones, dependencies and acceptance checks | [Build plan](docs/build-plan.md) and [kickoff](docs/CODEX.md) |
-
-![Four moments from an unhurried ride, from the first hill climb to a courtyard performance](docs/concepts/day-sheet.png)
-
-*The drawings are production references. The finished game is still to be built.*
-
-## Repository state
-
-This branch keeps the production handoff alongside the [original Godot study](project.godot). Its early graphics are superseded. The optional [pages-study branch](https://github.com/JEDIx420/infiniteride/tree/pages-study) contains an earlier browser experiment, static entry point and executable tests. [Inspect or reuse it](docs/starting-build.md) independently. No deployment is required to begin work.

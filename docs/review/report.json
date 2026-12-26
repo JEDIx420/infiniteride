@@ -1,0 +1,10 @@
+{
+  "name": "checked",
+  "width": 1440,
+  "height": 900,
+  "chrome": "Chrome/160.0.8195.45",
+  "ms": 419.7000000476837,
+  "transfer": 303858,
+  "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "failures": []
+}
