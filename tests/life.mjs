@@ -90,3 +90,29 @@ test('field notes remember each host without exposing an unvisited stop',async()
   assert.match(fieldNotes(p)[0][1],/2 visits/)
   assert.equal(memory.firstDay,1)
 })
+
+test('mountain trips keep earlier generator positions, wallets and maps separate',async()=>{
+  const journal=await import('../web/journal.js')
+  const older=newTrip(247,2),current=newTrip(247)
+  assert.equal(current.generator,3)
+  assert.notEqual(mapKey(older),mapKey(current))
+  const store=new Map()
+  const read=async key=>store.get(key)
+  const oldStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}})
+  try{
+    for(const [p,x] of [[older,714],[current,-381]]){
+      p.x=x;p.z=-3300;p.revision=5;p.cash=17
+      assert.ok(save(p))
+      assert.deepEqual(profile(),p)
+      const next={...p,revision:6,cash:25}
+      const indexed=new Map([[tripKey(p),next]])
+      assert.deepEqual(await journal.reconcile(p,async k=>indexed.get(k)),next)
+    }
+    assert.equal(checked(JSON.parse(await read(tripKey(older)))).x,714)
+    assert.equal(checked(JSON.parse(await read(tripKey(current)))).x,-381)
+  }finally{
+    if(oldStorage)Object.defineProperty(globalThis,'localStorage',oldStorage)
+    else delete globalThis.localStorage
+  }
+})

@@ -27,6 +27,14 @@ export function steeringInput(value, sensitivity = 1) {
   return Math.sign(value) * travel / (travel + (1 - travel) / gain);
 }
 
+// Reserve grip for the rider to tighten their line through a hairpin. Distances
+// and radius refer to the next curve on the mountain road, in metres.
+export function bendSpeed(bend, wetness = 0) {
+  if (!bend || !Number.isFinite(bend.radius) || bend.radius <= 0 ||
+      !Number.isFinite(bend.distance) || bend.distance < 0) return Infinity;
+  return Math.sqrt(bend.radius * (5.1 - 1.1 * clamp(wetness, 0, 1)));
+}
+
 export function createBike() {
   return {
     x: 0, z: 0, yaw: 0, speed: 0, lean: 0, steer: 0, rpm: IDLE, gear: 1,
@@ -193,8 +201,14 @@ export function stepBike(b, controls, dt = STEP) {
   b.cornerHold = pressure && v > 0 && !brake && !reverse
     ? damp(b.cornerHold, pressure, pressure > b.cornerHold ? 6 : 20, dt) : 0;
   const tightness = clamp((b.cornerHold - .32) / .68, 0, 1);
-  const entrySpeed = 12 + 42 * (1 - tightness) ** 2;
-  const coast = b.cornerHold * clamp((speed - entrySpeed + 3) / 3, 0, 1);
+  const entrySpeed = 10.5 + 43.5 * (1 - tightness) ** 2;
+  // Allow a short reserve before turn-in. A braking-distance envelope keeps
+  // the pedal useful on the approach and opens the throttle again at exit.
+  const target = assist && asphalt && v > 0 && !reverse ? bendSpeed(controls.bend, b.wetness) : Infinity;
+  const limit = target === Infinity ? Infinity :
+    Math.sqrt(target ** 2 + 7 * Math.max(0, controls.bend.distance - .75 * speed - 3));
+  const coast = Math.max(b.cornerHold * clamp((speed - entrySpeed + 3) / 3, 0, 1),
+    assist * clamp((speed - limit + .65) / .65, 0, 1));
   const drive = driveForce(b, gas * (1 - coast), dt) / MASS;
   const rolling = (asphalt ? 0.015 : 0.070) * G;
   const aero = 0.5 * 1.225 * 0.425 * speed * speed / MASS;
@@ -222,11 +236,19 @@ export function stepBike(b, controls, dt = STEP) {
     requested = Math.min(requested, -trail);
     b.brake = trail / 8.2;
   }
+  if (speed > limit) {
+    const approach = clamp(2.6 * (speed - limit) - gravity, 0, (f + r) * .73) * assist;
+    requested = Math.min(requested, -approach);
+    b.brake = Math.max(b.brake, approach / 8.2);
+  }
   const driving = requested > 0 && !pushing;
   // Reserve a portion of the rear contact patch for cornering, especially
   // when a thumb is holding full throttle through a low-grip bend.
   const reserve = pressure * Math.abs(b.bar) * clamp((speed - 2) / 4, 0, 1);
-  const longitudinal = clamp(requested, -.90 * (f + r), driving ? (.99 - .59 * reserve) * r : .9 * (f + r));
+  // Preserve lateral control under a hard brake while banked. A straight
+  // stop and unassisted riding retain the full braking envelope.
+  const braking = .90 - .14 * reserve;
+  const longitudinal = clamp(requested, -braking * (f + r), driving ? (.99 - .59 * reserve) * r : .9 * (f + r));
   const fx = driving ? 0 : longitudinal * f / (f + r);
   const rx = longitudinal - fx;
   const fy = Math.sqrt(Math.max(0, f * f - fx * fx));

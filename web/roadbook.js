@@ -1,6 +1,7 @@
 // Local names live in the content catalogue. Save keys stay tied to the
 // approach and world so renaming a shop never orphans a visit or print.
 const regions={
+  'Mountain pass':['Saddle House','Misty Bend','The Lookout','High Road','Eagle Rock'],
   'Monsoon hills':['B-Side','Kaapi','Cloud Rest','Mile 9','Blue Gap'],
   'Reservoir':['The Landing','Jetty Chai','Boat House','Spillway','Heron Point'],
   'Rain forest':['Understory','Pepper & Tin','Fern Walk','Green Mile','Moss Steps'],
@@ -11,6 +12,7 @@ const regions={
 const kinds=['cafe','coffee','lodge','fuel','view']
 const people=['Anil','Meera','Joseph','Venu','Maya','Lakshmi','Rafi','Nila','Leela','Saju','Asha','Manu']
 const remarks={
+  'Mountain pass':'“You can see three bends of the old road below the tea shed. On a clear day you can see the lake.”',
   'Monsoon hills':'“See the red soil on my shoes? I took the short way down through the tea.”',
   'Reservoir':'“The last boat leaves a line of gold across the water. Give it a minute.”',
   'Rain forest':'“If you switch the engine off you can hear where the water drops.”',

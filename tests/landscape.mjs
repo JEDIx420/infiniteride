@@ -2,27 +2,115 @@ import {hospitality} from '../web/places.js'
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../web/vendor/three.module.js';
-import {createLandscape, prepare, createRoads} from '../web/landscape.js';
-import {MAX_SPEED} from '../web/dynamics.js';
+import {createLandscape, prepare, createRoads,grade,mountainStart} from '../web/landscape.js';
+import {pass} from '../web/mountain.js'
+import {MAX_SPEED,createBike,stepBike,STEP} from '../web/dynamics.js';
 import {packet} from '../web/worker.js'
 import {pack} from '../web/vegetation.js'
 
 const seed=247;
 
 test('worker transfers deterministic local plant and terrain buffers',()=>{
-  for(const [i,j] of [[0,0],[-1,-3],[145833,-145834]]){
-    const {message,transfer}=packet([42,seed,2,i,j])
+  for(const [version,i,j] of [[2,0,0],[2,-1,-3],[2,145833,-145834],[3,0,-6],[3,-1,-6]]){
+    const {message,transfer}=packet([42,seed,version,i,j])
     const {revision,result}=structuredClone(message,{transfer})
     assert.equal(revision,42)
     assert.ok(transfer.every(buffer=>buffer.byteLength===0))
-    assert.deepEqual([result.plan.seed,result.plan.version,result.plan.i,result.plan.j],[seed,2,i,j])
-    const expected=prepare(seed,2,i,j)
+    assert.deepEqual([result.plan.seed,result.plan.version,result.plan.i,result.plan.j],[seed,version,i,j])
+    const expected=prepare(seed,version,i,j)
     assert.deepEqual(result.field,expected.field)
     for(const [kind,records] of Object.entries(expected.plants)){
       if(kind==='marker'||kind==='chevron')continue
       assert.deepEqual(result.plants[kind],pack(records))
     }
   }
+})
+
+test('the new pass joins two through roads without moving the café or old trips',()=>{
+  const old=createRoads(seed,2),roads=createRoads(seed,3),line=pass(grade)
+  assert.deepEqual(roads.edge(0,0,false).points,old.edge(0,0,false).points)
+  assert.notDeepEqual(roads.edge(0,-2,false),old.edge(0,-2,false))
+  const cafe=old.plan(0,0).place
+  assert.deepEqual(roads.plan(0,0).place,{...cafe,id:'3'+cafe.id.slice(1)})
+  for(let j=0;j>=-21;j--){
+    assert.deepEqual(roads.edge(0,j,false).points[0],roads.edge(0,j-1,false).points.at(-1))
+  }
+  for(const j of [-1,-21])for(let i=-5;i<4;i++){
+    assert.deepEqual(roads.edge(i,j,true).points.at(-1),roads.edge(i+1,j,true).points[0])
+  }
+  let switches=0
+  for(const {first,last,radius} of line.curves){
+    if(last-first<3*radius)continue
+    const a=line.pose(line.distance.findIndex(d=>d>=first))
+    const b=line.pose(line.distance.findIndex(d=>d>=last))
+    assert.ok(Math.cos(a.yaw-b.yaw)<-.98)
+    assert.ok(radius>=19&&radius<=35)
+    switches++
+  }
+  assert.equal(switches,40)
+})
+
+test('rock cuts sit below the entire pavement, from one portal to the other',()=>{
+  const line=pass(grade),tiles=new Map()
+  function ground(x,z){
+    const i=Math.floor((x+144)/288),j=Math.floor((z+276)/288),key=i+':'+j
+    if(!tiles.has(key))tiles.set(key,prepare(seed,3,i,j))
+    const {field:{heights},plan}=tiles.get(key),grid=plan.grid,stride=grid+1
+    const u=(x-plan.cx+144)*grid/288,v=(z-plan.cz+144)*grid/288
+    const a=Math.floor(u),b=Math.floor(v),n=a+b*stride,dx=u-a,dz=v-b
+    return dx>dz?heights[n]*(1-dx)+heights[n+1]*(dx-dz)+heights[n+stride+1]*dz:
+      heights[n]*(1-dz)+heights[n+stride]*(dz-dx)+heights[n+stride+1]*dx
+  }
+  for(let n=1;n<line.points.length-1;n++){
+    const [x,z]=line.points[n],p=line.points[n+1],q=line.points[n-1]
+    const dx=p[0]-q[0],dz=p[1]-q[1],length=Math.hypot(dx,dz)
+    for(const offset of [-4.55,-3.95,-2,0,2,3.95,4.55]){
+      const y=ground(x+offset*dz/length,z-offset*dx/length)
+      assert.ok(y<line.heights[n],'Exposed terrain near '+x+', '+z)
+    }
+  }
+})
+
+test('120 Hz single-track model climbs and descends every wet hairpin',()=>{
+  const scene=new THREE.Scene(),land=createLandscape(scene,seed,3)
+  const route=pass(grade),{distance,points}=route
+  const start=mountainStart(seed)
+  land.update(start.x,start.z)
+  assert.ok(scene.getObjectByName('Pass guardrail'))
+  assert.equal(land.region(start.x,start.z),'Mountain pass')
+  assert.equal(land.ground(start.x,start.z),start.height)
+  assert.ok(!land.blocked(start.x,start.z,.55))
+  const bike=Object.assign(createBike(),route.pose(4))
+  const controls={land,wetness:.68,assist:0}
+  let next=0,tick=0,peak=0,metres=0,error=0,gradeMin=0,gradeMax=0
+  for(;tick<250000;tick++){
+    if(tick%120===0){
+      land.update(bike.x,bike.z,Math.round(bike.x/512)*512,Math.round(bike.z/512)*512,{eco:true})
+    }
+    if(tick%12===0){
+      const p=route.project(bike.x,bike.z,5.5)
+      assert.ok(p&&!land.blocked(bike.x,bike.z,.55))
+      if(p.station>distance.at(-1)-10)break
+      while(distance[next]<p.station+7.5)next++
+      const dx=points[next][0]-bike.x,dz=points[next][1]-bike.z
+      const curve=2*bike.speed**2*(dz*Math.sin(bike.yaw)-dx*Math.cos(bike.yaw))/(dx**2+dz**2)
+      controls.turn=Math.max(-1,Math.min(1,curve/7.2))
+      const arc=land.passAhead(bike.x,bike.z,bike.yaw,85)
+      const target=arc?Math.min(14,Math.sqrt(Math.min(33,arc.radius)*3.94+Math.max(0,arc.distance-9)*5.7)):14
+      controls.throttle=Math.max(0,Math.min(1,.106+.44*(target-bike.speed)+1.22*bike.grade))
+      controls.brake=Math.max(0,Math.min(.6,.34*(bike.speed-target-.33)))
+      error=Math.max(error,p.d)
+      peak=Math.max(peak,bike.height)
+    }
+    stepBike(bike,controls,STEP)
+    gradeMin=Math.min(gradeMin,bike.grade)
+    gradeMax=Math.max(gradeMax,bike.grade)
+    assert.ok(bike.asphalt&&Math.abs(bike.grade)<.14)
+    metres+=bike.speed*STEP
+  }
+  console.log({tick,metres,peak,error,gradeMin,gradeMax})
+  assert.ok(tick<250000&&metres>20000&&peak>917&&bike.height<5&&error<1.4)
+  land.dispose()
 })
 
 test('mobile foliage LOD, lane clearance and canopy culling on the first 2 km',()=>{

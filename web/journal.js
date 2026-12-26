@@ -2,12 +2,12 @@
 export const seed = 247
 const legacy='infinite-ride:2:247', active='infinite-ride:current'
 const prefix='infinite-ride:3:'
-export const worldId=(n=seed,version=2)=>'ghats-'+version+'-1-'+n
+export const worldId=(n=seed,version=3)=>'ghats-'+version+'-1-'+n
 export const profileKey=prefix+worldId()
 export const tripKey=p=>prefix+p.world
 export const frameKey=(p,id)=>tripKey(p)+':image:'+id
 export const mapKey=p=>p.generator===1 ? legacy : tripKey(p)
-export const newTrip=(n=seed,generator=2)=>({
+export const newTrip=(n=seed,generator=3)=>({
   schema:3,seed:n,generator,catalogue:1,world:worldId(n,generator),revision:0,
   x:0,z:0,yaw:0,km:0,fuel:100,cash:18000,hour:7.12,day:1,workHours:0,
   gigs:0,shots:[],places:{},receipts:{},muted:false,quality:'auto',
@@ -17,7 +17,7 @@ export const newTrip=(n=seed,generator=2)=>({
 const pose=p=>p&&['x','z','yaw'].every(k=>Number.isFinite(p[k]) && Math.abs(p[k])<1e11)
 const safeId=id=>typeof id==='string' && /^[\w:.-]{1,150}$/.test(id) && !(id in Object.prototype)
 export function checked(p){
-  if(!pose(p)||!pose(p.walk)||p.schema!==3||![1,2].includes(p.generator)||p.catalogue!==1||
+  if(!pose(p)||!pose(p.walk)||p.schema!==3||![1,2,3].includes(p.generator)||p.catalogue!==1||
     !Number.isSafeInteger(p.seed)||(p.generator===1&&p.seed!==seed)||!Number.isSafeInteger(p.revision)||p.world!==worldId(p.seed,p.generator)||
     !['km','fuel','cash','hour','gigs','day','workHours','revision','steering','roll','clock','volume'].every(k=>Number.isFinite(p[k])&&p[k]>=0)||
     p.clock<1||p.hour>=24||p.fuel>100||p.steering>2||p.roll>1||p.volume>1||
@@ -33,7 +33,7 @@ export async function reconcile(p,access){
   let key=tripKey(p)
   try{
     const last=localStorage.getItem(active)
-    if(/^infinite-ride:3:ghats-[12]-1-\d+$/.test(last))key=last
+    if(/^infinite-ride:3:ghats-[123]-1-\d+$/.test(last))key=last
   }catch{}
   for(const id of [key,key+':backup']){
     try{

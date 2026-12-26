@@ -1,14 +1,26 @@
 # A world worth crossing
 
-*Baseline references and executable tests on this page refer to the optional [pages-study branch](https://github.com/JEDIx420/infiniteride/tree/pages-study). See [setup instructions](starting-build.md).*
+*The production checks below run on this branch. The original planning baseline refers to [pages-study](https://github.com/JEDIx420/infiniteride/tree/pages-study). See [setup instructions](starting-build.md).*
 
 [Project](../README.md) · [Build plan](build-plan.md) · [Vehicle dynamics](dynamics.md) · [Art and assets](assets.md) · [World skill](../.agents/skills/stream-world/SKILL.md)
+
+## Riding the mountain pass
+
+New journeys use generator 3. From B-Side, continue north through the fork to the junction at (0, −420) m. The Mountain pass shortcut starts partway up, facing the next bend at (−48.16, −1638.21) m. Saved generator 1 and 2 trips retain their routes, locations and discovery keys.
+
+[The pass](../web/mountain.js) rises from −6.17 m to 918 m over 10.163 km of horizontal roadway. The full crossing to (0, −6180) m measures 20.325 km in plan. It includes 40 half-turns with radii from 19 to 34 m. The centreline grade ranges from −12.07% to +12.11% and eases at the summit and junctions. Both ends connect to east–west roads. The alignment is fixed across seeds.
+
+[The landscape](../web/landscape.js) projects wheel contacts and road cuts onto the same line, including the return legs of hairpins. Terrain samples are 3 m apart in the corridor and 6 m apart beyond it. Shared edges interpolate to the coarser spacing. Warped mineral bands texture steep cuts, with grass and scree below. Planted verges leave the lane clear. Guardrails mark drops and chevrons show the outside of each bend. The approach at (127.88, −496.34) m and summit at (0, −3300) m give contrasting views of the descent. Distant sky silhouettes are atmospheric scenery.
+
+Run `node --test tests/landscape.mjs` and `npm test` from the repository root. The seed 247 checks sample terrain beneath the deck at 98,427 points and verify worker transfers and junctions. A simulated rider followed the wet pass for 193,248 ticks at 120 Hz, covering 20.385 km including slope with a maximum centreline error of 0.551 m. This replay uses a scripted steering and speed controller. Physical phone steering, frame pacing and thermal endurance need separate testing.
+
+## Original production brief
 
 **The first production route should be a place worth returning to.** Keep the red-roofed café near the start. A rising fork should lead through tea gardens to a lookout and a reservoir road should wind back underneath it. A photograph taken on the upper road should show the lower road that the rider can actually reach. Continue either route beyond this region without a loading screen.
 
 This document is a plan for future implementation. The geographic and performance targets below are proposed acceptance criteria unless explicitly identified as existing behavior.
 
-## What exists today
+## Browser study baseline
 
 | Component | Current behavior | Limitation to address |
 | --- | --- | --- |

@@ -32,7 +32,8 @@ Call `createBike()` once. Send the same `stepBike(state, controls, STEP)` inputs
 | Field | Meaning |
 | --- | --- |
 | `turn` | −1 is full right, +1 is full left. Map signed thumb travel through `steeringInput(value, sensitivity)` once. The central 4% of travel on each side is neutral. Sensitivity from 0.4 to 1.5 changes partial turns while preserving full lock. Replays store the mapped value. |
-| `assist` | The mobile app enables corner speed assist by default. The solver accepts 0–1 and defaults to 0 for callers that omit it. Above 22% steering pressure the aid reserves rear grip. Sustained pressure eases the throttle and can apply light braking on fast entries. It never picks a route or heading. |
+| `assist` | The game enables corner speed assist by default. The solver accepts 0–1 and defaults to 0 for callers that omit it. Above 22% steering pressure the aid reserves rear grip and lets the rider tighten a line while braking. Sustained pressure eases the throttle and can apply light braking on fast entries. At full pressure the entry target is 10.5 m/s. The aid never picks a route or heading. |
+| `bend` | An optional mountain road sample with a positive radius and nonnegative approach distance in metres. The advisory speed in m/s is √(radius × (5.1 − 1.1 × wetness)). The game checks up to 160 m ahead and accounts for distance travelled between samples. With assist enabled a braking curve reduces drive and applies the brakes as needed, allowing extra room before turn-in. |
 | `throttle`, `brake`, `reverse` | Independent values 0–1 for forward drive and brake, plus a boolean walking-back request. The brake wins over both. |
 | `land`, `wetness` | The solver probes `land.surface` at both wheels, carrying forward the height and surface ID at each wheel to distinguish bridge decks. Wetness runs from 0 to 1. |
 | `grade`, `camber`, `asphalt` | Fallback samples for tests without a landscape. Grade and camber are rise per metre of horizontal run, clamped to ±0.45 and ±0.18 respectively. Asphalt is a boolean. |
@@ -41,13 +42,19 @@ Call `createBike()` once. Send the same `stepBike(state, controls, STEP)` inputs
 | `gear`, `rpm`, `throttle`, `shiftTime` | Inputs for engine sound and the instruments. The shift timer counts down in seconds. |
 | `acceleration`, `lateral`, `yawRate`, `traction` | Signed longitudinal and lateral acceleration, angular speed and fraction of the available traction budget. Keep these in diagnostics. |
 
-## Mobile steering measurements
+## Steering on keyboard, controller and touch
 
-These are automated simulation results at 120 Hz in Node 24.3.0. The baseline is [da0ec96](https://github.com/JEDIx420/infiniteride/commit/da0ec96). The mobile column uses the solver and tests in this checkout with corner speed assist enabled. These times exclude touchscreen, browser, renderer and display latency.
+Hold W or ↑ for gas, use A and D or ← and → to steer, and hold Space to brake. S or ↓ stops first and then backs up. R toggles cruise above 20 km/h on asphalt. On touchscreens, slide the steering pad with one thumb and drag between Gas and Brake with the other. Crossing 30% of the pad width from the centre gives full lock. A standard gamepad uses the left stick to steer, right stick to look, RT for gas, LT for braking, B to back up and RB for cruise. Holding a trigger across a pause requires a return to neutral before riding resumes.
+
+The mountain shortcut on the title or pause menu places the rider and motorcycle together on the pass, stationary. Jumping does not change distance, cash, fuel or photographs. Earlier road layouts use a separate journey so the player can return to the original map through Saved journeys.
+
+## Steering measurements
+
+These are automated simulation results at 120 Hz in Node 24.3.0. The baseline is [da0ec96](https://github.com/JEDIx420/infiniteride/commit/da0ec96). The current column uses the solver and tests in this checkout with corner speed assist enabled. These times exclude touchscreen, browser, renderer and display latency.
 
 Start upright at the origin facing −Z, in third gear at 6,300 rpm on level dry asphalt. Set speed to 20 m/s before each tick to isolate the steering response. Hold full left on ticks 1–60 and release on ticks 61–180. Leave throttle and brake at zero. The first positive heading after the countersteer should arrive within 100 ms and the next second should add under 2° of heading after release.
 
-| Metric at 72 km/h | Baseline | Mobile |
+| Metric at 72 km/h | Baseline | Current |
 | --- | ---: | ---: |
 | First positive heading | 175 ms | 67 ms |
 | Lean after 100 ms | 8.79° | 22.36° |
@@ -57,8 +64,10 @@ Start upright at the origin facing −Z, in third gear at 6,300 rpm on level dry
 
 Two more checks let speed vary.
 
-- On level asphalt at full wetness, start at 10 m/s in first gear at 6,300 rpm. Hold full throttle and full left for 360 ticks. The baseline turned 28.09° and exited at 21.54 m/s. The mobile setup turned 96.45° and exited at 11.53 m/s.
-- On seed 247, version 2, follow the first 2 km north on a wet analytical road surface. The test driver aims 10 m ahead, targets 18 m/s and updates every 16 ticks. With left, neutral and right taps, maximum east–west distance from the centreline fell from 19.35 m to 0.39 m. The mobile analogue control peaked at 0.75 m. This checks a repeatable controller on one route. Human playtests are still needed.
+- On level asphalt at full wetness, start at 10 m/s in first gear at 6,300 rpm. Hold full throttle and full left for 360 ticks. The baseline turned 28.09° and exited at 21.54 m/s. The assisted setup turned 106.62° and exited at 10.09 m/s.
+- On seed 247, version 2, follow the first 2 km north on a wet analytical road surface. The test driver aims 10 m ahead, targets 18 m/s and updates every 16 ticks. With left, neutral and right taps, maximum east–west distance from the centreline fell from 19.35 m to 0.39 m. Analogue control peaked at 0.69 m in the current build.
+
+The version 3 mountain check follows 940 m of the surveyed pass in both directions, in dry and fully wet conditions. A test rider holds full gas and updates steering every 16 ticks, or 133 ms. It uses a 6–13 m lookahead and samples the road height and slope at each wheel. The speed controller receives only the next bend’s radius and distance every nine ticks. The test requires the bike to stay within 1.2 m of the centreline, pass through bends at more than 7 m/s, and respect the grip budget. The route driver is part of the test suite only. These measurements do not establish how a human rider handles the route.
 
 ## What is verified
 
@@ -79,4 +88,6 @@ The ten-day run covers the dynamics module in isolation. It does not load roads,
 
 Run `node tools/traverse.mjs --resume` for a seeded route with saved checkpoints and reloads. The mobile solver completed 11,972.950 km with 119 checkpoints, 39 resumes and a maximum centreline error of 0.284 m.
 
-Run `node tools/mobile.mjs` with Chrome and Puppeteer Core for an emulated phone ride. Inspect the left and right chase frames under `captures/mobile-local/`. Check steering and brake reach, rotation and background recovery on physical phones and tablets too. Device tests should include a sustained ride, thermal behaviour, visible tyre contact and luggage clearance through a tight wet bend.
+Run `node tools/mobile.mjs` with Chrome and Puppeteer Core for keyboard, emulated standard gamepad, landscape browser and installed phone checks. Inspect the chase frames under `captures/web-local/`. The first load holds model requests to verify that both title actions remain disabled until the rider is ready. The harness checks a camera image across the shortcut, a separate version 2 save, controller remounting, simultaneous thumb input, braking, cruise, rotation and offline reload. Passing a public project URL as the argument writes separate results to `captures/web-public/`.
+
+Check steering and brake reach, rotation and background recovery on physical phones and tablets too. Device tests should include a sustained ride, thermal behaviour, visible tyre contact and luggage clearance through a tight wet bend.

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBike, stepBike, STEP, MAX_SPEED, steeringInput } from '../web/dynamics.js';
+import { createBike, stepBike, STEP, MAX_SPEED, steeringInput, bendSpeed } from '../web/dynamics.js';
 import { createRoads, grade } from '../web/landscape.js';
+import { pass } from '../web/mountain.js';
 
 const advance = (b, controls, seconds) => {
   for (let i = 0; i < Math.round(seconds / STEP); i++) stepBike(b, controls, STEP);
@@ -75,8 +76,11 @@ test('linked turns reverse once, brake takes priority and cancelled input releas
   assert.equal(release.bar, 0);
   assert.ok(Math.abs(release.lean) < .01);
   const pedal = advance({ ...b }, { ...steering, brake: 1 }, .3);
-  const brakeOnly = advance({ ...b }, { turn: 1, brake: 1 }, .3);
+  const brakeOnly = advance({ ...b }, { turn: 1, brake: 1, assist: 1 }, .3);
   assert.deepEqual(pedal, brakeOnly);
+  assert.ok(pedal.speed < b.speed - 1.8);
+  const unassisted = advance({ ...b }, { turn: 1, brake: 1 }, .3);
+  assert.ok(pedal.lateral > unassisted.lateral && pedal.speed > unassisted.speed);
 });
 
 test('seed 247 wet bends stay rideable with infrequent directional taps or thumb updates', () => {
@@ -122,6 +126,61 @@ test('seed 247 wet bends stay rideable with infrequent directional taps or thumb
       assert.ok(b.frontTraction <= 1 + 1e-9 && b.rearTraction <= 1 + 1e-9);
     }
     assert.ok(b.z <= -2000);
+  }
+});
+
+test('hairpin advice respects wet grip, has no steering authority and switches off cleanly', () => {
+  const bend = { radius: 19, distance: 65 };
+  assert.ok(bendSpeed(bend, 1) < bendSpeed(bend, 0));
+  assert.equal(bendSpeed(null), Infinity);
+  const start = { ...createBike(), speed: 27, gear: 5 };
+  const coast = advance({ ...start }, { throttle: 1 }, 1);
+  assert.deepEqual(advance({ ...start }, { throttle: 1, bend, assist: 0 }, 1), coast);
+  const eased = advance({ ...start }, { throttle: 1, wetness: 1, grade: -.11, bend, assist: 1 }, 1);
+  assert.ok(eased.speed < 24 && eased.brake > 0);
+  assert.equal(eased.yaw, 0);
+  assert.equal(eased.lean, 0);
+  stepBike(eased, { throttle: 1, assist: 1 });
+  assert.equal(eased.brake, 0);
+});
+
+test('full gas up and down a surveyed mountain section holds an adjustable line in dry and wet hairpins', () => {
+  const road = pass(grade);
+  for (const direction of [1, -1]) for (const wetness of [0, 1]) {
+    const start = road.station(4, direction > 0 ? 10 : 990);
+    const b = Object.assign(createBike(), road.pose(start));
+    if (direction < 0) b.yaw += Math.PI;
+    const land = { surface(x, z) {
+      const p = road.project(x, z);
+      return { height: p.height, asphalt: p.d < 3.8,
+        normal: { x: -p.rise * p.x1, y: 1, z: -p.rise * p.z1 } };
+    }};
+    const controls = { land, wetness, assist: 1, throttle: 1 };
+    let progress = 0, turns = 0;
+    for (let tick = 0; tick < 90 * 120 && progress < 940; tick++) {
+      const p = road.project(b.x, b.z);
+      progress = direction * (p.station - road.distance[start]);
+      assert.ok(p.d < 1.2, 'stay on the pass at ' + progress);
+      if (tick % 9 === 0) controls.bend = road.ahead(b.x, b.z, b.yaw, 160);
+      else if (controls.bend) controls.bend.distance = Math.max(0, controls.bend.distance - STEP * b.speed);
+      // Only the test driver reads the centreline. Give the rider 133 ms
+      // between corrections and the solver only the corner radius and range.
+      if (tick % 16 === 0) {
+        let i = p.index;
+        const lead = Math.min(13, Math.max(6, .56 * b.speed));
+        while ((road.distance[i] - p.station) * direction < lead) i += direction;
+        const dx = road.points[i][0] - b.x, dz = road.points[i][1] - b.z;
+        const demand = 2 * b.speed ** 2 * (dz * Math.sin(b.yaw) - dx * Math.cos(b.yaw)) / (dx ** 2 + dz ** 2);
+        controls.turn = steeringInput(demand / Math.min(8, 9.81 * .98 * (1 - .31 * wetness)));
+      }
+      stepBike(b, controls);
+      if (controls.bend?.distance === 0) {
+        turns++;
+        assert.ok(b.speed < bendSpeed(controls.bend, wetness) + .7 && b.speed > 7);
+      }
+      assert.ok(b.traction <= 1 + 1e-9);
+    }
+    assert.ok(progress >= 940 && turns > 1200);
   }
 });
 
