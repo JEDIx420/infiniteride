@@ -1,14 +1,15 @@
 import * as T from './vendor/three.module.js'
+import {identity} from './roadbook.js'
 import {batch,makeVenue} from './venues.js'
 
-export const names={cafe:'B-Side',coffee:'Kaapi',lodge:'Cloud Rest',fuel:'Mile 9',view:'Blue Gap'}
-const hosts={cafe:'Anil',coffee:'Meera',lodge:'Joseph',fuel:'Venu',view:'Maya'}
-export function greeting(k,m){
-  const h=hosts[k]
+export const names=place=>identity(place).title
+export function greeting(place,m){
+  const k=place.kind,{host:h,remark}=identity(place)
   if(m.frame)return h+' hung your print '+(k==='coffee'?'above the counter.':'on the far wall. Have a look inside.')
   if(m.sets)return h+' remembers your last set. “There’s a seat for you whenever you want to play.”'
   if(m.visits>1)return h+' waves you back in. “Good to see you on this road again.”'
-  return ({cafe:'Anil sets down a cup. “Take the seat facing the road. You can see your bike from there.”',coffee:'Meera pours filter coffee between two steel tumblers. “There’s room to play out front.”',lodge:'Joseph slides a brass key across the counter. “Your room is just past the bar.”',fuel:'Venu gestures towards the pump. “Top up before the pass. It’s on the house.”',view:'Maya points down the trail. “Stay for the last light.”'})[k]
+  if(place.region!=='Monsoon hills'&&remark)return h+' says, '+remark
+  return ({cafe:'Anil sets down a cup. “Take the seat facing the road. You can see your bike from there.”',coffee:'Meera pours filter coffee between two steel tumblers. “There’s room to play out front.”',lodge:'Joseph slides a brass key across the counter. “Your room is just past the bar.”',fuel:'Venu gestures towards the pump. “Top up before the pass. It’s on the house.”',view:'Maya points down the trail. “Stay for the last light.”'})[k].replace(/^\w+/,h)
 }
 export function local(p,x,z){
   const a=x-p.x,b=z-p.z,c=Math.cos(p.yaw),s=Math.sin(p.yaw)
@@ -150,8 +151,8 @@ export function hospitality(scene,land,user,photo){
       let g=buildings.get(id)
       if(d>365){if(g)g.visible=false;continue}
       if(!g){
-        const key=kind==='cafe'?kind+region:kind
-        if(!templates.has(key))templates.set(key,makeVenue(kind,region))
+        const key=kind+region
+        if(!templates.has(key))templates.set(key,makeVenue(kind,region,names(place)))
         g=templates.get(key).clone()
         buildings.set(id,g);scene.add(g)
         g.userData.y=land.ground(x,z)
@@ -171,7 +172,7 @@ export function hospitality(scene,land,user,photo){
           const npc=cast.get(k).clone();npc.position.set(...at);npc.rotation.y=yaw
           group.add(npc)
         }
-        add(['cafe','coffee','lodge','fuel','view'].indexOf(kind)%4,loc,kind==='view'?Math.PI:0)
+        add(identity(place).actor,loc,kind==='view'?Math.PI:0)
         if(kind==='cafe'){
           add(2,[-4.24,.37,-2.63],1.5,true)
           add(1,[-.81,.37,-2.1],-1.32,true)

@@ -77,3 +77,16 @@ test('archive versions cannot alias other worlds or duplicate frame keys',async(
   assert.deepEqual(await reconcile(p,late),prior)
   assert.deepEqual(await reconcile(p,async()=>newTrip(1138)),p)
 })
+
+test('field notes remember each host without exposing an unvisited stop',async()=>{
+  const {identity,fieldNotes,entry}=await import('../web/roadbook.js')
+  const p=newTrip(),one={id:'one',kind:'cafe',region:'Monsoon hills',x:0,z:-43}
+  const two={...one,id:'two',region:'Laterite coast',x:1400}
+  assert.notEqual(identity(one).title,identity(two).title)
+  assert.deepEqual(fieldNotes(p),[])
+  const memory=p.places.one={visits:0,sets:0,prints:0}
+  entry(one,memory,p);p.day=2;entry(one,memory,p)
+  assert.equal(fieldNotes(p).length,1)
+  assert.match(fieldNotes(p)[0][1],/2 visits/)
+  assert.equal(memory.firstDay,1)
+})

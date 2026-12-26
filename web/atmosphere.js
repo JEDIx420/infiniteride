@@ -137,6 +137,7 @@ export function atmosphere(scene,renderer){
   scene.fog=new T.Fog(0xecdabe,17,488)
   scene.environment=reflectedLight()
   scene.add(sky,sun,sun.target,fill,lamp,lamp.target,inside,rain)
+  const horizon=scene.getObjectByName('Distant ridges')
   const night=new T.Color(0x243655),haze=new T.Color(),amber=new T.Color(0xffcca0),blue=new T.Color(0xb6cbd4),fog=new T.Color(0x91a6ad)
   return (state,camera,user,t,x,h,z,yaw,venue)=>{
     const a=(user.hour-6)*Math.PI/12,alt=Math.sin(a),day=smooth(alt,-.18,.25),warm=1-smooth(alt,.08,.68)
@@ -153,6 +154,7 @@ export function atmosphere(scene,renderer){
     haze.copy(blue).lerp(amber,warm*.58).lerp(fog,state.rain)
     scene.fog.color.copy(night).lerp(haze,day)
     scene.fog.far=550-state.mist*295
+    if(horizon)horizon.material.color.setRGB(.045+.96*day,.06+.91*day,.105+.83*day)
     lamp.intensity=state.walking?0:380*(1-day)+state.rain*60
     lamp.position.set(x-Math.sin(yaw)*.94,h+.91,z-Math.cos(yaw)*.94)
     lamp.target.position.set(x-Math.sin(yaw)*12,h+.28,z-Math.cos(yaw)*12)

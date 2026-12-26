@@ -83,13 +83,14 @@ export function batch(material=matte) {
   };
 }
 
-function letterboard(group, kind, x, y, z, w, h) {
+function letterboard(group, kind, x, y, z, w, h, title) {
   if (typeof document === 'undefined') return;
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  ctx.scale(.5,.5)
   ctx.fillStyle = kind === 'fuel' ? '#a42e22' : '#123738';
   ctx.fillRect(0, 0, 1024, 256);
   ctx.strokeStyle = '#daa760';
@@ -98,7 +99,7 @@ function letterboard(group, kind, x, y, z, w, h) {
   ctx.fillStyle = '#ffe1a5';
   ctx.textAlign = 'center';
   ctx.font = 'bold italic 146px Georgia, serif';
-  ctx.fillText(names[kind][0], 512, 151, 830);
+  ctx.fillText(title, 512, 151, 830);
   ctx.font = 'bold 35px sans-serif';
   ctx.fillText(names[kind][1], 512, 213, 830);
   for (const sx of [94, 930]) {
@@ -113,10 +114,10 @@ function letterboard(group, kind, x, y, z, w, h) {
   group.add(mesh);
 }
 
-export function makeVenue(kind, district='Monsoon hills') {
+export function makeVenue(kind, district='Monsoon hills',title=names[kind]?.[0]) {
   if (!Object.hasOwn(names, kind)) throw new Error('Unknown venue ' + kind);
   const group = new THREE.Group();
-  group.name = names[kind][0];
+  group.name = title;
   const boards=batch(wood), solid = batch(matte), bright = batch(lamps), metal = batch(chrome);
   const vec = (x, y, z) => new THREE.Vector3(x, y, z);
   const rot = (x = 0, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
@@ -139,7 +140,7 @@ export function makeVenue(kind, district='Monsoon hills') {
     const height = width / 4;
     box(x,y,z,width+0.10,height+0.10,0.18,dark);
     box(x,y,z+0.055,width+0.04,height+0.04,0.10,brass);
-    letterboard(group,kind,x,y,z+0.11,width,height);
+    letterboard(group,kind,x,y,z+0.11,width,height,title);
   }
   function plant(x,y,z,h) {
     cyl(x,y+0.195,z,0.48,0.39,0xb95433,solid,pot);
@@ -455,7 +456,7 @@ export function makeVenue(kind, district='Monsoon hills') {
       signGroup.position.set(4.94*side,2.57,-1.67);
       signGroup.rotation.y=side*Math.PI*.5;
       group.add(signGroup);
-      letterboard(signGroup,kind,0,0,.053,2.16,.54);
+      letterboard(signGroup,kind,0,0,.053,2.16,.54,title);
       const reverse=signGroup.clone();reverse.rotation.y+=Math.PI;group.add(reverse);
       box(4.94*side,2.57,-1.67,.098,.62,2.24,dark);
       rod([4.94*side,2.2,-2.51],[4.94*side,0,-2.51],.094,teak);

@@ -20,6 +20,13 @@ const page=await browser.newPage()
 const failures=[]
 try {
   await page.setViewport({width,height,hasTouch:mobile,isMobile:mobile,deviceScaleFactor:1})
+  if(action==='degraded')await page.evaluateOnNewDocument(()=>{
+    for(const feature of ['localStorage','indexedDB','Worker']){
+      Object.defineProperty(window,feature,{configurable:true,get(){throw new Error('Test unavailable '+feature)}})
+    }
+    const original=window.fetch
+    window.fetch=(url,...args)=>String(url.url||url).includes('/model/')?Promise.reject(Error('Missing detail in test')):original(url,...args)
+  })
   await page.setCacheEnabled(false)
   await page.setRequestInterception(true)
   page.on('request',r=>{

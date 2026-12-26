@@ -39,7 +39,7 @@ export function chart(canvas,p,bike,walk,land,log,names) {
   for(const s of land.stops()) {
     if(Math.hypot(s.x-p.x,s.z-p.z)>180||!log.knows(s.x,s.z))continue
     circle(X(s.x),Z(s.z),9,'#ffbb6b')
-    ctx.fillText(names[s.kind],X(s.x)+14,Z(s.z)-12)
+    ctx.fillText(names(s),X(s.x)+14,Z(s.z)-12)
   }
   if(walk){
     const dx=X(bike.x), dz=Z(bike.z), k=Math.min(1,(r-24)/Math.hypot(dx,dz))

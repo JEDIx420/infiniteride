@@ -148,7 +148,7 @@ export function setup(canvas,user,photo=async()=>{}) {
       camera.fov=intro?44:49-3*foot+(user.reduced?0:speed*.122)
       if(intro&&wide)camera.rotateY(min(.218,camera.aspect*.138))
       if((playing||working)&&wide)camera.rotateY(working?.142:(user.leftHand?1:-1)*Math.atan(Math.min(455,innerWidth*.56)*.428/innerHeight))
-      if(!wide&&working)camera.rotateY(.142)
+      if(!wide&&working)camera.rotateY(.225)
       if(!wide&&playing)camera.rotateY(-.081)
       if(!wide&&intro)camera.rotateX(-.132)
       if((working||playing)&&!wide)camera.rotateX(-.154)

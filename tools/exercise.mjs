@@ -6,7 +6,16 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     return {ok:await kit.ready,skin:kit.skin,error:kit.error,clips:kit.clips}
   })
   console.log('model',kit)
-  assert.ok(kit.ok&&kit.skin&&kit.clips.length>=12)
+  if(action==='degraded'){
+    assert.equal(kit.ok,false)
+    await page.keyboard.down('w')
+    await new Promise(r=>setTimeout(r,470))
+    await page.keyboard.up('w')
+    assert.ok(await page.evaluate(()=>rideQA.b.speed>0))
+    await snap('fallback')
+    return
+  }
+  assert.ok(kit.ok&&kit.skin&&kit.clips.length>=14)
   const click=async id=>{
     const handle=await page.waitForSelector('#'+id+':enabled',{visible:true,timeout:5000})
     await (mobile?handle.tap():handle.click())
@@ -66,6 +75,24 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
       await writeFile(dir+'/soak.json',JSON.stringify(runs,null,2))
     }
     console.log('last window',runs.at(-1));return
+  }
+  if(action==='extreme'){
+    const coords=await page.evaluate(async()=>{
+      const {app,b,s,persist,user}=rideQA
+      const {createRoads}=await import('./web/landscape.js')
+      const road=createRoads(247,2).edge(145833,-145833,false)
+      const [x,z]=road.points[43]
+      Object.assign(b,{x,z,height:undefined,surfaceId:'road'})
+      app.refresh(b,s)
+      user.cash=0
+      await persist()
+      return [x,z]
+    })
+    await page.reload({waitUntil:'domcontentloaded'});await click('start');await delay(300)
+    const after=await state()
+    assert.deepEqual(after.bike,coords);assert.equal(after.cash,0)
+    await snap('extreme');console.log('recovered',after)
+    return
   }
   if(action==='profile'){await measure();return}
   if(action==='turntable'){
@@ -153,6 +180,7 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
       setTimeout(()=>ext.restoreContext(),750)
     })
     await delay(2450);await snap('restored')
+    assert.ok(await page.evaluate(()=>!rideQA.app.renderer.getContext().isContextLost()))
     await key('e');assert.equal((await state()).walking,true)
     return
   }
@@ -170,10 +198,20 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
         Object.assign(user,{hour,weather:'clear'})
         Object.assign(s,{walking:true,zoom:fov})
         app.refresh(w,s)
-        mode('camera')
+        mode('roam');document.querySelector('#photo').click()
         s.tilt=fov===52?.14:fov===53?.22:fov===28?-.067:fov===57?.071:-.045
       },{x,z,yaw,hour,fov})
       await delay(950);await snap(name)
+      if(name==='lake'){
+        await click('shutter');await page.waitForSelector('#download[href]')
+        const url=await page.evaluate(async()=>{
+          const blob=await rideQA.photo(rideQA.user.shots.at(-1).id)
+          const reader=new FileReader()
+          return new Promise(resolve=>{reader.onload=()=>resolve(reader.result);reader.readAsDataURL(blob)})
+        })
+        await writeFile(dir+'/ferry.jpg',Buffer.from(url.split(',')[1],'base64'))
+        await click('close')
+      }
     }
     return
   }
@@ -217,6 +255,39 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
   assert.ok((await state()).walking)
   await delay(430);await snap('transfer')
   await delay(820);await snap('parked')
+  if(action==='hike'){
+    const reach=async target=>page.evaluate(target=>{
+      const {w,app,physics,hud}=rideQA
+      const k=app.land.stops().find(t=>t.id==='2:1:247:0:0')
+      const [x,z]=typeof target==='number'?[k.x+target*Math.sin(k.yaw),k.z+target*Math.cos(k.yaw)]:target
+      function hold(code,n){
+        dispatchEvent(new KeyboardEvent('keydown',{code}))
+        for(let i=0;i<n;i++)physics(1/120)
+        dispatchEvent(new KeyboardEvent('keyup',{code}))
+      }
+      let a=Math.atan2(w.x-x,w.z-z)-w.yaw
+      a=Math.atan2(Math.sin(a),Math.cos(a))
+      hold(a>0?'KeyA':'KeyD',Math.round(Math.abs(a)*120/2.24))
+      hold('KeyW',Math.round(Math.hypot(x-w.x,z-w.z)*120/2.15))
+      if(Math.hypot(x-w.x,z-w.z)>.15)throw Error('Path blocked '+JSON.stringify({x,z,w}))
+      hud()
+    },target)
+    const start=await state()
+    await reach(.44);await reach(-5.1);await delay(620);await snap('inside')
+    await click('photo');await click('shutter');await page.waitForSelector('#download[href]')
+    const jpg=await page.evaluate(async()=>{
+      const blob=await rideQA.photo(rideQA.user.shots[0].id)
+      return new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(blob)})
+    })
+    await writeFile(dir+'/original.jpg',Buffer.from(jpg,'base64'))
+    await click('close')
+    await reach(.44);await reach(start.foot);await key('e');await delay(1330)
+    const end=await state()
+    assert.deepEqual(end.bike,start.bike)
+    assert.equal(end.walking,false);assert.equal(end.cash,start.cash);assert.equal(end.gigs,0)
+    await snap('back');console.log('walked back',end)
+    return
+  }
   await click('visit')
   await snap('counter')
   await click('work')

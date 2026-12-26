@@ -3,6 +3,7 @@ import { createBike, stepBike, STEP } from './dynamics.js'
 import { openStorage, reconcile, frameKey, profile, save, Discoveries, sell, work, remember, settle, advance, tripKey, mapKey, checked, trips, newTrip } from './journal.js'
 import { archive,restore } from './archive.js'
 import { weather } from './atmosphere.js'
+import {entry,fieldNotes} from './roadbook.js'
 import { names,greeting,local } from './places.js'
 import { Soundscape } from './audio.js'
 import { guitar } from './instrument.js'
@@ -112,6 +113,7 @@ function pause(){
     <p>Walk up to a stop and press F. Try C for camera, G for guitar or M for your map.</p>
     <button class="primary" id="resume">Resume</button>
     <button id="photos">Photo journal</button>
+    <button id="notes">People &amp; places</button>
     <button id="settings">Controls, sound &amp; graphics</button>
     <button id="trips">Saved journeys</button>
     ${s.walking?'<button id="recover">Return to the motorcycle</button>':''}`)
@@ -119,6 +121,15 @@ function pause(){
   $('settings').onclick=settings
   $('trips').onclick=journeys
   $('photos').onclick=()=>album()
+  $('notes').onclick=()=>{
+    const items=fieldNotes(user)
+    panel('notes','Travel journal','People & places',items.length?'':'<p>Visit a stop on foot to remember the people you meet.</p>')
+    for(const [name,line] of items){
+      const heading=document.createElement('strong'),detail=document.createElement('p')
+      heading.textContent=name;detail.textContent=line
+      $('content').append(heading,detail)
+    }
+  }
   if($('recover'))$('recover').onclick=()=>{s.walking=false;app.refresh(b,s,time);back()}
 }
 function settings(){
@@ -261,7 +272,12 @@ async function album(place=null,index=user.shots.length-1,review=false) {
     <img id="print" alt="Your photograph"><a id="download" download="ride-${index+1}.jpg">Save image</a>
     ${review?'<button class="primary" id="again">Keep and take another</button>':
     '<div class="row"><button id="prev" '+(index===0?'disabled':'')+'>Previous</button><button id="next" '+(index===user.shots.length-1?'disabled':'')+'>Next</button></div>'}
-    ${shot.sold?'<p>Print sold · ₹250</p>':place?'<button class="primary" id="sell" disabled>Hang at '+names[place.kind]+' · ₹250</button>':'<p>Kept in your album. Offer a print at a café or lodge.</p>'}`)
+    ${shot.sold?'<p>Print sold · ₹250</p>':place?'<button class="primary" id="sell" disabled>Hang at '+names(place)+' · ₹250</button>':'<p>Kept in your album. Offer a print at a café or lodge.</p>'}`)
+  if(Number.isFinite(shot.hour)&&Number.isFinite(shot.x)&&Number.isFinite(shot.z)){
+    const details=document.createElement('p')
+    details.textContent=app.land.region(shot.x,shot.z)+' · Day '+shot.day+' · '+clock(shot.hour)+' · '+Math.round(12/Math.tan(shot.fov*Math.PI/360))+' mm · '+shot.ev+' EV'
+    $('print').after(details)
+  }
   if(review)$('again').onclick=camera
   else{$('prev').onclick=()=>album(place,index-1);$('next').onclick=()=>album(place,index+1)}
   const img=$('print'),blob=await photo(shot.id)
@@ -284,20 +300,20 @@ const instrument=guitar(audio,(notes,attack)=>{
 function perform(stage=null){
   if(!s.walking)return notify('Park first to unpack your guitar')
   mode('guitar');s.stage=stage;instrument.reset();s.attack=null;activityId='set:'+stamp()
-  $('gig').textContent=stage?'Live at '+names[stage.kind]:'Acoustic · Free play'
+  $('gig').textContent=stage?'Live at '+names(stage):'Acoustic · Free play'
   audio.effect?.('zip')
 }
 function interact(){
   if(!near||!s.walking||dist(near,w)>=9)return notify('Walk up to the entrance')
   const place=near,kind=place.kind,cafe=kind==='cafe'||kind==='coffee'
   const memory=remember(user,place)
-  memory.visits++;memory.day=user.day
+  entry(place,memory,user)
   const html=cafe?
     '<button class="primary" id="work">Open laptop · ₹750 / hour</button><button id="gigHere">Play a set · ₹350</button><button id="sip">Order coffee · ₹60</button>':
     kind==='fuel'?'<p>Your tank is '+Math.ceil(user.fuel)+'% full.</p><button id="refill">Top up for free</button>':
     kind==='lodge'?'<button id="sleep">Sleep until sunrise · ₹600</button>':
     '<button id="shootHere">Frame a photograph</button>'
-  panel('venue',money(user.cash),names[kind],'<p>'+greeting(kind,memory)+'</p>'+html+
+  panel('venue',money(user.cash),names(place),'<p>'+greeting(place,memory)+'</p>'+html+
     (cafe||kind==='lodge'?'<button id="offer">Offer a photograph</button>':''))
   if($('work'))$('work').onclick=()=>{
     s.workplace=place;wageStart=user.cash;activityId='work:'+stamp()
@@ -314,7 +330,7 @@ function interact(){
     mode('break');s.activity=activity;s.stop=place;activityId=activity+':'+stamp()
     finishAt=time+(user.reduced?.45:2.45)
     $('wages').textContent=({coffee:'Making filter coffee',sleep:'Settling in',fuel:'Filling up'})[activity]
-    $('minutes').textContent=names[kind]
+    $('minutes').textContent=names(place)
     $('finish').textContent='Cancel';audio.effect?.(activity)
   }
   if($('refill'))$('refill').onclick=()=>takeBreak('fuel')
@@ -324,7 +340,7 @@ function interact(){
 function completeBreak(){
   if(!settle(user,activityId,s.activity,s.stop))return back()
   const free=s.activity!=='fuel'&&!user.receipts[activityId].paise
-  notify(free?'Travel pass covered the bill':({coffee:'Filter coffee · 30 minutes later',sleep:'A new morning at Cloud Rest',fuel:'Full tank'})[s.activity])
+  notify(free?'Travel pass covered the bill':({coffee:'Filter coffee · 30 minutes later',sleep:'A new morning at '+names(s.stop),fuel:'Full tank'})[s.activity])
   back()
 }
 function hud(){
@@ -332,7 +348,7 @@ function hud(){
   near=app.land.stops().find(v=>dist(p,v)<19)
   const walking=s.walking,atDoor=walking&&near&&dist(p,near)<9
   s.shelter=atDoor&&local(near,w.x,w.z)[1]<-1.3?1:0
-  $('region').textContent=near?names[near.kind]:(s.region||'Western Ghats')
+  $('region').textContent=near?names(near):(s.region||'Western Ghats')
   $('clock').textContent=clock(user.hour)+'  ·  '+km(user.km)
   $('speed').textContent=Math.round(Math.abs(b.speed)*3.6)
   $('gear').textContent=b.speed<0?'R':b.gear
@@ -347,8 +363,8 @@ function hud(){
   hide('visit',!atDoor)
   hide('music',!walking);hide('photo',!walking)
   document.body.classList.toggle('cruising',!walking&&time>hintsUntil&&b.speed>2)
-  if(atDoor)$('visit').textContent='Visit '+names[near.kind]+'  ↗'
-  $('prompt').textContent=atDoor?'F   Visit '+names[near.kind]:time>hintsUntil?'':walking?'WASD   Walk     ·     C   Camera     ·     G   Guitar':'WASD   Ride     ·     Space   Brake     ·     E   Park'
+  if(atDoor)$('visit').textContent='Visit '+names(near)+'  ↗'
+  $('prompt').textContent=atDoor?'F   Visit '+names(near):time>hintsUntil?'':walking?'WASD   Walk     ·     C   Camera     ·     G   Guitar':'WASD   Ride     ·     Space   Brake     ·     E   Park'
 }
 function begin(){
   if(!app||lost)return
