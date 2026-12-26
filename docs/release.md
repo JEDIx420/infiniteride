@@ -8,6 +8,34 @@ New journeys include the mountain road. Select **Mountain pass** at the title or
 
 Run `node tools/offline.mjs` after editing any public file. Run `node tools/mobile.mjs` for local desktop, touch, standalone and controller checks. Pass the public URL to repeat against Pages. Run `node tools/review.mjs studio . studio 1152x648`, `node tools/review.mjs mountain . summits 1152x600` or `node tools/review.mjs helmet . cockpit 1152x648` for local in-engine inspection. The deployment uses the root of `gh-pages` and the static file set in [the packaging tool](../tools/package.mjs).
 
+## Verification for 0c01d0bf6a91
+
+[Source](https://github.com/JEDIx420/infiniteride/commit/0c01d0bf6a91da90305cbb1a0942750183341fd5) · [Pages artifact](https://github.com/JEDIx420/infiniteride/commit/6b5ff8e9cc20392ea9e50a99b5fc49486ec1a729) · [Previous deployment](https://github.com/JEDIx420/infiniteride/commit/40734ad776e0b4a966ed694fec3eaddc52099b9b)
+
+The clean package passed 58 tests on Node 24.3.0 and 59 with the ten-day straight-line endurance simulation. These include the scripted wet pass replay, terrain clearance, steering head movement under suspension load, saved-world separation and complete offline file list. The Pages ZIP contains 16,222,353 bytes in a 10,431,528-byte archive.
+
+A [local, cold browser profile](review/pass/local.json) on an Apple M4 Mac used Chrome 160.0.8195.45 with Metal, WebGL 2, the default adaptive setting and a 1280 × 800 window at device scale 1. The start control enabled at 1.34 seconds with 11,344,136 encoded resource bytes recorded. The [180-frame sample](review/pass/frames.json) at the stationary café approach measured 16.7 ms median and p95 intervals between animation callbacks. This is a short render check in headless Chrome. Resource timing totals exclude the service worker’s own requests. They do not establish live cold transfer size, sustained riding frame rates, peak graphics memory or handset performance.
+
+These are local in-engine captures using the packaged assets. The first pair uses a plain inspection background. The second pair shows the playable road and atmospheric ridges above the valley.
+
+| Touring rig | Rider close-up |
+| --- | --- |
+| ![Three-quarter view](review/pass/quarter.jpg) | ![Unhelmeted face and collar](review/pass/portrait.jpg) |
+| **Upper bend at 843 m** | **Summit at 918 m** |
+| ![Bend with chevrons](review/pass/bend.jpg) | ![Summit descent](review/pass/summit.jpg) |
+
+### Public site
+
+GitHub reported a successful Pages build. The public HTML, service worker, motorcycle code, tourer rig and compressed bike matched the packaged files byte for byte. The [live Chrome run](review/pass/live.json) captured 33 frames with no page or installation errors, including keyboard steering, gamepad emulation, touch braking, the mountain shortcut, saved journeys from generator 2, photography, guitar play, remount and portrait suspension. The service worker for cache `e6745d28a6781ba3` handled the offline reload. A separate local 568 × 320 check exercised simultaneous gas and steering, braking, packing the guitar and swapping the hand controls.
+
+The public captures below show desktop Chrome at 1280 × 800 and mobile emulation at 844 × 390 on the same M4. Portrait, standalone, the iPhone guide and controller input were simulated in Chrome. Safari, real phones, controller hardware and thermal endurance remain unverified.
+
+| Desktop title | Desktop visor |
+| --- | --- |
+| ![Browser title and mountain shortcut](review/pass/desktop-title.jpg) | ![Rider's view and instruments](review/pass/desktop-visor.jpg) |
+| **Mobile chase** | **Mobile ascent** |
+| ![Roadside at 369 m](review/pass/phone-mountain.jpg) | ![Bend advisory and throttle](review/pass/browser-approach.jpg) |
+
 # Archived mobile-only release
 
 [Install the game](https://jedix420.github.io/infiniteride/) · [Changes and research](mobile-plan.md) · [Touch controls](../README.md)

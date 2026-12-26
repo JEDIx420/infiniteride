@@ -1,0 +1,98 @@
+{
+  "emulation": true,
+  "phone": {
+    "width": 844,
+    "height": 390,
+    "deviceScaleFactor": 1,
+    "hasTouch": true,
+    "isMobile": true,
+    "isLandscape": true
+  },
+  "desktop": {
+    "width": 1280,
+    "height": 800
+  },
+  "frames": [
+    "desktop-loading",
+    "desktop-title",
+    "desktop-install",
+    "desktop-ride",
+    "desktop-visor",
+    "visor-turn",
+    "desktop-photo",
+    "desktop-mountain",
+    "controller-guitar",
+    "controller-remount",
+    "desktop-controls",
+    "legacy-journeys",
+    "iphone-guide",
+    "phone-title",
+    "phone-install",
+    "phone-mountain",
+    "phone-visor",
+    "browser-approach",
+    "portrait",
+    "landscape",
+    "offline",
+    "parked",
+    "left",
+    "right",
+    "braked",
+    "field-notes",
+    "rotated",
+    "resumed",
+    "road-recovery",
+    "cruise",
+    "unpacking",
+    "strum",
+    "remount"
+  ],
+  "failures": [],
+  "base": "https://jedix420.github.io/infiniteride/",
+  "chrome": "Chrome/160.0.8195.45",
+  "manifest": {
+    "start": "https://jedix420.github.io/infiniteride/",
+    "scope": "https://jedix420.github.io/infiniteride/",
+    "display": "standalone",
+    "orientation": "landscape",
+    "dimensions": [
+      "192x192",
+      "512x512",
+      "512x512"
+    ]
+  },
+  "keyLeft": -23,
+  "keyRight": 10,
+  "shortcut": {
+    "from": [
+      -0.7867888020408553,
+      -7.371694827354048
+    ],
+    "to": [
+      -48.1578947368421,
+      -1638.2108733072434
+    ],
+    "photos": 1
+  },
+  "padLeft": -11,
+  "legacy": "ghats-2-1-6307",
+  "installability": {
+    "installabilityErrors": []
+  },
+  "cache": {
+    "worker": "https://jedix420.github.io/infiniteride/sw.js",
+    "names": [
+      "infinite-ride-shell-e6745d28a6781ba3"
+    ]
+  },
+  "offline": {
+    "type": "reload",
+    "workerStart": 0.7999999523162842,
+    "transferSize": 0
+  },
+  "rolloutKmh": 15,
+  "left": -100,
+  "leftDegrees": -7,
+  "right": 100,
+  "rightDegrees": 26
+}

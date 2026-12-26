@@ -1,0 +1,10 @@
+{
+  "name": "ghats-speed",
+  "width": 1280,
+  "height": 800,
+  "chrome": "Chrome/160.0.8195.45",
+  "ms": 1337.2000000476837,
+  "transfer": 11344136,
+  "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+  "failures": []
+}
