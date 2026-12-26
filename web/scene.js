@@ -23,6 +23,31 @@ export function setup(canvas,user,photo=async()=>{}) {
   const under=shadow(true),feet=shadow(false)
   if(gl)scene.add(under,feet)
   const target=new T.Vector3()
+  // Swifts bank over the tree line. Wing flex is driven by the flight
+  // phase of each bird. One shared dynamic buffer for the flock.
+  const wing=new T.BufferGeometry(),feathers=new T.BufferAttribute(new Float32Array(7*2*3*9),3)
+  wing.setAttribute('position',feathers)
+  const swifts=new T.Mesh(wing,new T.MeshBasicMaterial({color:0x242321,side:T.DoubleSide}))
+  swifts.frustumCulled=false
+  scene.add(swifts)
+  function fly(t,x,y,z){
+    swifts.visible=user.hour>5.8&&user.hour<18.6
+    if(!swifts.visible)return
+    const originX=Math.round(x/220)*220,originZ=Math.round(z/220)*220
+    swifts.position.set(originX-ox,Math.max(26,y+24),originZ-oz)
+    let k=0
+    for(let i=0;i<7;i++){
+      const a=t*.137+i*.116,u=cos(a)*(62+4*i),v=sin(a)*(56+4*i),h=2*sin(i*4+t*.73)
+      const beat=sin(t*25+i)*Math.max(.05,sin(t*1.7+i))*.27
+      const put=(r,d,l)=>feathers.setXYZ(k++,u+r*cos(a)-d*sin(a),h+l-r*.2,v+r*sin(a)+d*cos(a))
+      for(const s of [-1,1]){
+        put(0,.29,0);put(.28*s,.15,.06);put(0,-.26,0)
+        put(.28*s,.15,.06);put(.27*s,-.05,.06);put(0,-.26,0)
+        put(.28*s,.15,.06);put(.27*s,-.05,.06);put(.61*s,-.23,beat)
+      }
+    }
+    feathers.needsUpdate=true
+  }
   let ox=0,oz=0,follow=0,prior='',boom=0,efficient=false,scale=1,drag=0
   function resize(){
     const small=matchMedia('(pointer:coarse)').matches
@@ -122,7 +147,9 @@ export function setup(canvas,user,photo=async()=>{}) {
       camera.lookAt(target)
       camera.fov=intro?44:49-3*foot+(user.reduced?0:speed*.122)
       if(intro&&wide)camera.rotateY(min(.218,camera.aspect*.138))
-      if((playing||working)&&wide)camera.rotateY(working?.142:-.195)
+      if((playing||working)&&wide)camera.rotateY(working?.142:(user.leftHand?1:-1)*Math.atan(Math.min(455,innerWidth*.56)*.428/innerHeight))
+      if(!wide&&working)camera.rotateY(.142)
+      if(!wide&&playing)camera.rotateY(-.081)
       if(!wide&&intro)camera.rotateX(-.132)
       if((working||playing)&&!wide)camera.rotateX(-.154)
       if(!walking&&!intro&&!user.reduced)camera.rotateZ(bike.lean*user.roll)
@@ -133,6 +160,7 @@ export function setup(canvas,user,photo=async()=>{}) {
       bootSide:state.bootSide??-1,visitorDistance:camera.position.distanceTo(model.bike.position),
       frontTravel:bike.frontTravel??0,rearTravel:bike.rearTravel??0})
     kit?.update(camera.position.distanceTo(model.bike.position))
+    fly(time,p.x,h,p.z)
     light(state,camera,user,time,x,h,z,yaw,venue||state.shelter>.6)
     renderer.render(scene,camera)
     if(user.quality==='auto'&&dt>.001&&gl){

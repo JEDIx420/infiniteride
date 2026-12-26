@@ -1,5 +1,6 @@
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
 import {extname,resolve} from 'node:path'
 import {gzipSync} from 'node:zlib'
 
@@ -19,7 +20,7 @@ export function serve(root = '.', port = 8080, review = false) {
   })
   return server.listen(port,'127.0.0.1')
 }
-if (import.meta.main) {
+if (process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
   serve()
   console.log('http://127.0.0.1:8080/infiniteride/')
 }

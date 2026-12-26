@@ -68,6 +68,7 @@ function mode(next){
   resetInput();s.mode=next;document.body.dataset.mode=next
   document.body.classList.remove('cruising')
   s.orbit=0;s.tilt=0
+  if(next==='guitar'||next==='work'||next==='camera')$('toast').classList.remove('on')
   const roam=next==='roam'
   hide('intro',next!=='intro');hide('dash',!roam||s.walking);hide('foot',!roam||!s.walking)
   for(const id of ['tools','move','actions','prompt'])hide(id,!roam)
@@ -339,6 +340,8 @@ function hud(){
   $('foot').textContent='Bike  ·  '+Math.round(dist(w,b))+' m'
   $('mount').textContent=walking?'Ride':'Park'
   $('go').textContent=walking?'Walk':'Ride';$('brake').textContent=walking?'Back':'Brake'
+  $('brake').dataset.key=walking?'KeyS':'Space'
+  hide('reverse',walking||b.speed>.08)
   hide('mount',walking?dist(w,b)>3:Math.abs(b.speed)>.45)
   hide('warning',walking||user.fuel>=12)
   hide('visit',!atDoor)
@@ -400,12 +403,25 @@ addEventListener('keydown',e=>{
   if(action)action();else keys.add(code)
 })
 addEventListener('keyup',e=>keys.delete(e.code))
-for(const el of document.querySelectorAll('[data-key]')){
+const pads=[...document.querySelectorAll('[data-key]')]
+function highlightPads(){
+  const pressed=new Set(held.values())
+  for(const pad of pads)pad.classList.toggle('held',pressed.has(pad.dataset.key))
+}
+for(const el of pads){
   el.onpointerdown=e=>{
-    el.setPointerCapture(e.pointerId);held.set(e.pointerId,el.dataset.key);el.classList.add('held')
+    el.setPointerCapture(e.pointerId);held.set(e.pointerId,el.dataset.key);highlightPads()
+  }
+  el.onpointermove=e=>{
+    if(!el.hasPointerCapture(e.pointerId)||s.mode!=='roam')return
+    const hit=document.elementFromPoint(e.clientX,e.clientY)
+    if(hit===el||(el.parentElement.classList.contains('steer')&&el.parentElement===hit?.parentElement&&hit.dataset.key)){
+      held.set(e.pointerId,hit.dataset.key)
+    }else held.delete(e.pointerId)
+    highlightPads()
   }
   el.onpointerup=el.onpointercancel=el.onlostpointercapture=e=>{
-    held.delete(e.pointerId);el.classList.remove('held')
+    held.delete(e.pointerId);highlightPads()
   }
 }
 
@@ -506,7 +522,7 @@ function frame(now){
     if(now-lastHud>90){
       if(s.mode==='roam')hud()
       audio.update(b,!s.walking&&s.mode==='roam',user.muted||s.mode==='intro',{
-        wetness:s.wetness,rain:s.rain,stride:s.stride,venue:near?.kind,region:s.region,mode:s.mode,hour:user.hour,
+        cascade:app.land.cascade(here().x,here().z),wetness:s.wetness,rain:s.rain,stride:s.stride,venue:near?.kind,region:s.region,mode:s.mode,hour:user.hour,
         shelter:s.mode==='work'?1:s.shelter,walking:s.walking,volume:user.volume
       })
       lastHud=now

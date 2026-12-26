@@ -4,7 +4,9 @@ body,h1,h2,p{margin:0}
 body{overflow:hidden;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
 [hidden]{display:none!important}
 body,#scene,#shade,#overlay,#finder{position:fixed;inset:0;width:100%;height:100%}
-#scene,button,#strings{touch-action:none}
+#scene,#move button,#strings{touch-action:none}
+button{touch-action:manipulation}
+#overlay button{touch-action:pan-y pinch-zoom}
 #scene{display:block}
 #shade{pointer-events:none;background:linear-gradient(180deg,#0616155e,transparent 19%,transparent 77%,#06161578);transition:opacity .5s}
 body[data-mode=intro] #shade{background:linear-gradient(90deg,#07191cba,transparent 80%),linear-gradient(0deg,#050d13a0,transparent 38%)}
@@ -174,3 +176,16 @@ body.left #guitar{left:var(--edge);right:auto}
 #chords button:nth-child(3),#chords button:nth-child(4){translate:0 -6px}
 @media(max-height:440px){#guitar{width:min(480px,60vw);padding-block:6px}#tuning{margin:0}#gig{font-size:19px}#chords button{min-height:40px}#guitar .string{height:20px}}
 @media(max-width:420px){#guitar{padding:8px 12px}#guitar .string{height:27px}#guitar #playHint{display:none}#guitar #chords button{font-size:14px}}
+
+#overlay{padding-top:max(env(safe-area-inset-top),12px);padding-bottom:max(env(safe-area-inset-bottom),12px)}
+#move #reverse{min-width:48px;width:48px;height:48px}
+#guitar{--floor:max(env(safe-area-inset-bottom),12px);bottom:var(--floor);max-height:calc(100dvh - var(--floor) - env(safe-area-inset-top) - 8px);overscroll-behavior:contain}
+#guitar>.row{position:sticky;top:0;z-index:1}
+#picks{min-height:42px;font-size:13px;padding-inline:13px}
+#guitar.taps #strings{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;touch-action:manipulation}
+#guitar.taps .string{font-size:17px;height:56px;min-width:0;justify-content:center;background:#edd8b514;border-radius:20px}
+#guitar.taps .string::after{display:none}
+#guitar.taps .string.hit{background:#b77633}
+@media(max-width:420px){.steer,.pedals{gap:5px}#move button{font-size:14px;min-width:52px;padding-inline:10px}#gig{font-size:19px}#tuning button{padding-inline:3px}}
+@media(max-width:350px){#move{left:6px;right:6px}#move button{padding-inline:6px}}
+@media(max-height:410px){#guitar .string{height:clamp(15px,calc((100dvh - 230px) / 6),23px)}#guitar .row{background:#152323d9;border-radius:24px}#playHint{display:none}#strum{justify-content:center}}

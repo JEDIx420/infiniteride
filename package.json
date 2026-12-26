@@ -1,1 +1,1 @@
-{"private":true,"type":"module","scripts":{"test":"node --test tests/*.mjs"}}
+{"private":true,"type":"module","scripts":{"start":"node tools/serve.mjs","package":"node tools/package.mjs","test":"node --test tests/*.mjs"}}

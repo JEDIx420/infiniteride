@@ -32,6 +32,8 @@ export class Soundscape {
     this.loops.hiss=make(()=>Math.random()-.5)
     this.loops.rain=make(()=>Math.random()-.5)
     this.loops.intake=make(t=>Math.sin(2*Math.PI*50*t)*Math.exp(-6*(t*50%1)))
+    let surge=0
+    this.loops.cascade=make(()=>surge=surge*.84+.4*(Math.random()-.5))
     this.loops.fan=make(t=>Math.sin(2*Math.PI*92*t)*(.7+.3*Math.cos(2*Math.PI*4*t)))
     this.samples=[40,45,50,55,59,64].map(m=>this.sample(m))
     this.body=ctx.createBiquadFilter();this.body.type='peaking'
@@ -44,7 +46,7 @@ export class Soundscape {
     src.connect(mix).connect(this.master); src.start()
     return { gain: mix.gain, pitch: src.playbackRate }
   }
-  update(b,riding,muted,{wetness=0,rain=0,volume=.85,stride=0,region,mode,walking,shelter=0,venue,hour=8}={}) {
+  update(b,riding,muted,{wetness=0,rain=0,cascade=0,volume=.85,stride=0,region,mode,walking,shelter=0,venue,hour=8}={}) {
     if(!this.ctx)return
     const t=this.ctx.currentTime,v=riding?Math.abs(b.speed)/44.45:0
     const fade=(p,x)=>p?.setTargetAtTime(x,t,.075)
@@ -57,6 +59,7 @@ export class Soundscape {
     mix('hiss',v*(.018+.075*wetness+.08*b.slip+(b.asphalt?0:.09)),b.asphalt?.66+.32*v:.22+.22*v)
     mix('valley',(.49-.32*v)*(1-.68*shelter)*(hour<6||hour>19?.39:1),region==='Rain forest'?1.12:1)
     mix('rain',rain*(.079-.045*shelter),shelter?.34:.78)
+    mix('cascade',cascade*(.37+.027*Math.sin(t*2.6)),.82+.045*Math.sin(t*.67))
     mix('fan',room?.009+.018*shelter:0,venue==='lodge'?.73:1)
     if(riding&&this.riding&&b.gear!==this.gear)this.effect(b.gear>this.gear?'shift':'down')
     if(walking&&!this.walking){this.effect('stand');this.cool=t+7;this.tick=t+1}

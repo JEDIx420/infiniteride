@@ -68,6 +68,47 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     console.log('last window',runs.at(-1));return
   }
   if(action==='profile'){await measure();return}
+  if(action==='turntable'){
+    const frames=await page.evaluate(async()=>{
+      const T=await import('./web/vendor/three.module.js')
+      const {app}=rideQA,{renderer,model,kit}=app
+      const stage=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,.02,50)
+      const {bike,rider,pose}=model,frames={}
+      const lamp=new T.DirectionalLight(0xffe4c4,4.1)
+      stage.background=new T.Color(0x53666b);stage.environment=app.scene.environment
+      stage.add(bike,rider,lamp,new T.HemisphereLight(0xffefd8,0x819197,1.86))
+      stage.environmentIntensity=1.3
+      bike.position.set(0,0,0);bike.rotation.set(0,0,0)
+      rider.position.set(0,0,0);rider.rotation.set(0,0,0)
+      renderer.setPixelRatio(1);renderer.setSize(896,720,false)
+      function shot(id,a,e=0,opt={},size=1.13){
+        pose(opt);kit.update(3)
+        cam.left=-size*896/720;cam.right=-cam.left;cam.top=size;cam.bottom=-size
+        cam.updateProjectionMatrix()
+        cam.up.set(0,e>1.55?0:1,e>1.55?-1:0)
+        const y=id==='portrait'?1.60:.92
+        cam.position.set(6*Math.sin(a)*Math.cos(e),y+6*Math.sin(e),6*Math.cos(a)*Math.cos(e))
+        cam.lookAt(0,y,0)
+        lamp.position.set(4*Math.cos(a*.9),4,-5*Math.sin(a*.9+1.5))
+        renderer.render(stage,cam)
+        frames[id]=renderer.domElement.toDataURL('image/jpeg',.91).split(',')[1]
+      }
+      const pi=Math.PI
+      for(const [id,a] of [['left',-pi/2],['right',pi/2],['front',pi],['rear',0],['quarter',-.78]])shot(id,a)
+      shot('top',0,pi/2)
+      shot('lock-left',-2.27,.21,{steer:1})
+      shot('lock-right',2.27,.21,{steer:-1,bootSide:1})
+      bike.visible=false
+      shot('portrait',-2.92,.02,{walking:true,playing:true},.24)
+      bike.visible=true;rider.visible=false
+      shot('stand',-.86,.26,{walking:true})
+      rider.visible=true
+      for(let i=0;i<96;i++)shot('spin'+String(i).padStart(3,'0'),i*pi/48,.145,{time:i/24})
+      return frames
+    })
+    for(const [id,data] of Object.entries(frames))await writeFile(dir+'/'+id+'.jpg',Buffer.from(data,'base64'))
+    return
+  }
   if(action==='views'){
     for(const [label,a] of [['left',-1.57],['right',1.57],['front',Math.PI],['rear',0],['three-quarter',2.22]]){
       await page.evaluate(a=>{rideQA.s.orbit=a},a);await snap(label)
@@ -75,6 +116,33 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     for(const hour of [12,17.78,19.5]){
       await page.evaluate(hour=>{rideQA.user.hour=hour},hour);await snap('light-'+hour)
     }
+    return
+  }
+  if(action==='controls'){
+    const input=await page.createCDPSession()
+    const pads=await page.evaluate(()=>Object.fromEntries(Array.from(document.querySelectorAll('[data-key]'),el=>{
+      const r=el.getBoundingClientRect()
+      return [el.dataset.key,{x:r.x+r.width/2,y:r.y+r.height/2}]
+    })))
+    const touch=(type,...keys)=>input.send('Input.dispatchTouchEvent',{type,touchPoints:keys.map((k,id)=>({...pads[k],id}))})
+    await touch('touchStart','KeyA','KeyW');await delay(220)
+    await touch('touchMove','KeyD','KeyW');await delay(120)
+    assert.ok(await page.evaluate(()=>rideQA.b.speed>0))
+    await touch('touchCancel')
+    await touch('touchStart','Space');await delay(1150);await touch('touchEnd')
+    assert.equal(await page.evaluate(()=>rideQA.b.speed),0)
+    await click('mount')
+    await click('music');await click('picks')
+    const targets=await page.$$('.string')
+    for(const target of targets)await target.tap()
+    await snap('notes')
+    assert.equal((await state()).gigs,0)
+    await click('pack');await click('pause')
+    await click('settings');await click('muted');await click('leftHand');await click('reduced')
+    await click('done')
+    await page.setViewport({width:844,height:390,hasTouch:true,isMobile:true,deviceScaleFactor:1})
+    await delay(400);await snap('rotate')
+    await page.evaluate(()=>{const {user}=rideQA;if(!user.leftHand||!user.muted||!user.reduced)throw Error('preferences')})
     return
   }
   if(action==='resilience'){
@@ -93,8 +161,8 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
       ['beacon',1382,12,Math.PI/2,17.6,52],
       ['forest',-101,-850,1.11,13,42],
       ['lake',296,-333,-2.39,17.7,28],
-      ['town',-855,-32,0,16,41],
-      ['plateau',-1724,-20,0,16,46]
+      ['town',-846.61,-67.159,.168,17.85,57],
+      ['plateau',-1735,-43,-1.08,16,53]
     ]){
       await page.evaluate(({x,z,yaw,hour,fov})=>{
         const {user,w,app,s,mode}=rideQA
@@ -103,7 +171,7 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
         Object.assign(s,{walking:true,zoom:fov})
         app.refresh(w,s)
         mode('camera')
-        s.tilt=fov===52?.14:fov===28?-.16:-.045
+        s.tilt=fov===52?.14:fov===53?.22:fov===28?-.067:fov===57?.071:-.045
       },{x,z,yaw,hour,fov})
       await delay(950);await snap(name)
     }
@@ -198,6 +266,7 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
   await click('close');await click('visit');await click('offer')
   assert.equal(await page.$('#sell'),null)
   await click('close');await click('visit');await click('gigHere')
+  if(action==='day')await page.evaluate(()=>{rideQA.user.hour=18.42})
   await delay(600);await snap('performance')
   for(let i=0;i<4;i++){await click(i%2?'up':'down');await delay(230)}
   const paid=await state()

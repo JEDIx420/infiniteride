@@ -36,7 +36,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <nav id="move" hidden>
   <div class="steer"><button data-key="KeyA" aria-label="Turn left">‹</button><button data-key="KeyD" aria-label="Turn right">›</button></div>
-  <div class="pedals"><button data-key="KeyS" aria-label="Brake or back up" id="brake">Brake</button><button data-key="KeyW" aria-label="Go" id="go">Ride</button></div>
+  <div class="pedals"><button data-key="KeyS" aria-label="Back up" id="reverse" hidden>R</button><button data-key="Space" id="brake">Brake</button><button data-key="KeyW" aria-label="Go" id="go">Ride</button></div>
 </nav>
 <div id="actions" hidden><button id="mount"></button><button id="visit" class="primary" hidden></button></div>
 <aside id="overlay" hidden>
@@ -54,7 +54,7 @@
 <section id="session" hidden><strong id="wages"></strong><span id="minutes"></span><button id="finish" class="primary">Close laptop</button></section>
 <input id="restoreFile" type="file" accept="application/json" hidden>
 <section id="guitar" hidden>
- <div class="row"><em id="gig"></em><span class="space"></span><button class="close" id="pack" aria-label="Put guitar away">×</button></div>
+ <div class="row"><em id="gig"></em><span class="space"></span><button id="picks" aria-pressed="false">Tap</button><button class="close" id="pack" aria-label="Put guitar away">×</button></div>
  <div id="chords"></div>
  <div id="strings" aria-label="Sweep or pluck guitar strings"></div>
  <div id="strum"><button id="down">↓ Strum</button><button id="up">↑ Strum</button><span class="space"></span><small id="playHint">1–6 chords · Q to Y pick · ↑ ↓ strum</small></div>

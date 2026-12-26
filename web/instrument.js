@@ -27,9 +27,17 @@ export function guitar(audio,accent) {
     $('chords').append(b)
     return b
   })
+  let tapping=false
+  $('picks').onclick=()=>{
+    tapping=!tapping
+    $('guitar').classList.toggle('taps',tapping)
+    $('picks').setAttribute('aria-pressed',tapping)
+    $('picks').textContent=tapping?'Sweep':'Tap'
+  }
+  const scheduled=[]
   const strings=open.map((note,i)=>{
     const d=document.createElement('button')
-    d.setAttribute('aria-label','Pick string '+(i+1));d.onclick=e=>{if(!e.detail)play(i)}
+    d.setAttribute('aria-label','Pick string '+(i+1));d.onclick=e=>{if(tapping||!e.detail)play(i)}
     d.className='string'; d.style.setProperty('--weight',(3.3-.44*i)+'px')
     $('strings').append(d)
     return d
@@ -44,8 +52,11 @@ export function guitar(audio,accent) {
     const midi=open[i]+shape[i]+capo+(harm?12:0)-(drop&&i===0?2:0)
     const time=audio.pluck(i,midi,delay,power,mute)
     const event={string:i,fret:shape[i],frets:shape.slice(),midi,time,direction,source,velocity:power,palm:mute}
+    const old=scheduled[i]
+    if(old&&old.time>time&&old.time>clock())old.cancelled=true
+    scheduled[i]=event
     function cue(){
-      if(!active)return
+      if(!active||event.cancelled)return
       if(clock()+.002<time)return later(cue,(time-clock())*1000)
       const el=strings[i];el.classList.add('hit');later(()=>el.classList.remove('hit'),120)
       accent(++notes,event)
@@ -71,7 +82,7 @@ export function guitar(audio,accent) {
     }
     fingers.set(e.pointerId,{string:end,t:e.timeStamp})
   }
-  pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);touch(e)}
+  pad.onpointerdown=e=>{if(tapping)return;pad.setPointerCapture(e.pointerId);touch(e)}
   pad.onpointermove=e=>{if(fingers.has(e.pointerId))touch(e)}
   pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>fingers.delete(e.pointerId)
   let lastWheel=-Infinity,direction=0
@@ -84,7 +95,7 @@ export function guitar(audio,accent) {
     if(fresh&&Math.abs(dy)>=1)sweep(dir,'wheel',palm,Math.max(.009,.032-Math.abs(dy)*.00025))
   }
   function silence(){
-    fingers.clear();timers.forEach(clearTimeout);timers.clear();lastWheel=-Infinity
+    fingers.clear();scheduled.length=0;timers.forEach(clearTimeout);timers.clear();lastWheel=-Infinity
     strings.forEach((el,i)=>{el.classList.remove('hit');audio.damp?.(i,clock())})
     rebind=-1;remap.textContent='Keys'
   }

@@ -18,3 +18,15 @@ test('silent fingering, partial reverse, simultaneous touches, wheel inertia and
   g.stop();const count=cues.length
   await new Promise(r=>setTimeout(r,150));assert.equal(cues.length,count)
 })
+
+test('reversing a stroke cancels the replaced pending string before payout',async()=>{
+  const fired=[]
+  const g=guitar({pluck(i,m,d){return performance.now()/1000+d}},(n,e)=>fired.push(e.string))
+  g.reset();g.key('ArrowDown')
+  await new Promise(resolve=>setTimeout(resolve,12))
+  g.key('ArrowUp')
+  await new Promise(resolve=>setTimeout(resolve,170))
+  assert.equal(fired.filter(i=>i===5).length,1)
+  assert.ok(fired.length>=6&&fired.length<12)
+  g.stop()
+})

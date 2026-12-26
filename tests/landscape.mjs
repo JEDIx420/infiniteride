@@ -150,6 +150,7 @@ test('shared inlet terrain, worker transfer, lighthouse trail and waterfall',()=
   assert.ok(land.blocked(1296,12,.3)&&land.blocked(1344,12,.3))
   for(let x=1348;x<=1413;x++)assert.ok(!land.blocked(x,12,.26))
   land.update(-144,-852,-512,-1024)
+  assert.ok(land.cascade(-144,-852)>.8)
   assert.ok(scene.getObjectByName('Cascade')&&land.blocked(-144,-852,.26))
   land.dispose()
   assert.equal(scene.children.length,0)
@@ -187,4 +188,18 @@ test('two fifty-tile returns reclaim landscape buffers',()=>{
   assert.deepEqual(laps[1],laps[2]);visit.dispose();land.dispose()
   console.log({laps,peak,made,freed});assert.equal(made,freed)
   assert.equal(scene.children.length+land.stops().length+land.nearbyPaths().length,0)
+})
+
+test('hillside arcades, oncoming coach and high plateau rotate in with the stream',()=>{
+  const scene=new THREE.Scene(),land=createLandscape(scene,247,2)
+  land.update(-846,-67,-1024,0,{time:1})
+  assert.ok(scene.getObjectByName('District'))
+  const bus=scene.getObjectByName('Hill service')
+  assert.ok(bus.visible&&land.blocked(bus.position.x-1024,bus.position.z,.1))
+  const z=bus.position.z
+  land.update(-846,-67,-1024,0,{time:1.1})
+  assert.ok(bus.position.z>z)
+  land.update(-1735,-43,-1536,0,{time:2})
+  assert.ok(!bus.visible&&scene.getObjectByName('Rotor'))
+  land.dispose()
 })

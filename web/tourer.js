@@ -549,10 +549,10 @@ function face(f, head) {
     const socket=g(.034,.004,.022,.012)
     const relief=.014*g(0,-.005,.01,.03)+.019*g(0,-.026,.015,.014)
       +.01*g(.012,-.031,.009,.007)+.006*g(.046,-.019,.026,.019)
-      +.008*g(.031,.021,.026,.009)+.008*g(0,-.06,.029,.015)-.007*socket
+      +.008*g(.031,.021,.026,.009)+.008*g(0,-.06,.029,.015)-.0045*socket
     if(z<-.04)p.setZ(i,z-relief)
     const stubble=THREE.MathUtils.smoothstep(-y+.048*(x/.08)**2,.068,.088)
-    shade.push(1-.86*stubble-.43*socket-.24*g(.04,-.047,.017,.023))
+    shade.push(1-.82*stubble-.37*socket-.14*g(.04,-.047,.017,.023))
   }
   skull.setAttribute('shade',new THREE.Float32BufferAttribute(shade,1))
   skull.computeVertexNormals()
@@ -735,6 +735,13 @@ export function createTourer() {
   }
   const legs = sides.map(s => limb(f,body,s,false));
   f.bake();
+  // Bare skin and hair use the sculpt's vertex shading. Avoid the
+  // jacket's woven microstructure on eyes, cheeks and finger pads.
+  const warmSkin=new THREE.MeshStandardMaterial({name:'Skin and hair',vertexColors:true,
+    roughness:.65,metalness:0,side:THREE.DoubleSide})
+  for(const g of [head,...arms.map(arm=>arm.bare)]){
+    g.traverse(m=>{if(m.isMesh&&m.material===f.mats.fabric)m.material=warmSkin})
+  }
   // Reuse the same baked helmet buffers for the parked pose.
   for (const mesh of helmet.children) stowed.add(mesh.clone());
 
