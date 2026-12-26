@@ -6,6 +6,22 @@ The installed game targets mobile landscape only. The desktop page and mobile br
 
 The installation page uses a real game frame from the poster exercise. The [texture register](assets.md) identifies two CC0 scans. To rebuild the original icons and installer QR, run `npm install --prefix build/icon --no-audit --no-fund qrcode@1.5.4 sharp@0.34.5` then `node tools/icons.mjs`.
 
+## Published build and evidence
+
+The [source snapshot](https://github.com/JEDIx420/infiniteride/commit/849df0e1eb77) produced the [Pages release](https://github.com/JEDIx420/infiniteride/commit/10068129b0db0850332db0bd7fed8d5174502169). GitHub reported a successful build and the public HTML matched the archive. The 4,187,057-byte ZIP expands to 9,140,432 bytes of game files.
+
+On an Apple M4 Mac with Node 24.3.0 the clean snapshot passed 49 standard tests and 50 with endurance enabled. The [steering fixture](dynamics.md) measures simulation time. At a constant 72 km/h, the first positive heading arrived after 67 ms and heading increased another 0.63° in the second after release. Input device latency is outside that measurement. All three exported GLBs passed glTF validation with zero errors and warnings. The main GLB contains 16 clips.
+
+The [public browser run](review/mobile/report.json) used Chrome 160.0.8195.45 on that Mac with an emulated 844 × 390 phone. Chrome reported zero installation errors. The service worker handled a reload with networking disabled. The run exercised directional changes under throttle, dragging over to the brake, opening the map, portrait suspension, backgrounding, cruise, dismount, guitar and remount without page errors. The [installer](review/mobile/phone-install.jpg) and the following gameplay frames were captured by the browser. The extraction frame is from the same package served locally. The other three are from the public site.
+
+| Left input | Right input |
+| --- | --- |
+| ![Leaning left](review/mobile/left.jpg) | ![Leaning right](review/mobile/right.jpg) |
+| **Lifting the guitar from its case** | **Strumming on the roadside** |
+| ![Case open](review/mobile/unpack-0.68.jpg) | ![Playing](review/mobile/strum.jpg) |
+
+The distant ridges use exaggerated relief while the playable terrain retains its graded road heights. Faces, architecture and plants remain stylized in close views. This review does not establish photorealism or sustained frame rates on a handset.
+
 ## Verify the mobile build
 
 Use Node 22+, Chrome and Puppeteer Core. Set CHROME and PUPPETEER_PATH if needed. Use a fresh Chrome profile for browser installation checks. Change the cache identifier in sw.js for each public application update. A waiting worker activates after clients of the previous release have closed.

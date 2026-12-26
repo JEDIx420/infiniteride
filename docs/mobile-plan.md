@@ -18,3 +18,7 @@ The previous build exposed digital steering on glass and showed a fully posed gu
 [Epic’s procedural generation framework](https://dev.epicgames.com/documentation/en-us/unreal-engine/procedural-content-generation-overview-for-unreal-engine) describes spatial data and point attributes. Here the equivalent controls are deterministic seed, local slope, distance to asphalt and density. [NVIDIA’s asset production notes](https://developer.nvidia.com/blog/how-painkiller-rtx-uses-generative-ai-to-modernize-game-assets-at-scale/) informed separate checks for diffuse color, surface normals and roughness. Source scans come from [Poly Haven](https://polyhaven.com/license).
 
 [Apple’s game control guidance](https://developer.apple.com/videos/play/wwdc2024/10085/) informs thumb reach, touch feedback and uncluttered primary actions. [Installation guidance](https://web.dev/learn/pwa/installation) and [orientation lock support](https://developer.mozilla.org/en-US/docs/Web/API/ScreenOrientation/lock) inform the platform-specific install flow and an independent rotation guard.
+
+## Release record
+
+The [mobile review](release.md) records the two published revisions, simulation and browser results, actual in-game frames and the checks that still need physical hardware.
