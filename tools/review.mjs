@@ -12,7 +12,7 @@ const [name='review',root='.',action='opening',size='1280x800'] = process.argv.s
 const [width,height] = size.split('x').map(Number),mobile=width<=1024
 const dir='captures/'+name
 await mkdir(dir,{recursive:true})
-const server=serve(root,0)
+const server=serve(root,0,!['opening','cpu'].includes(action))
 await once(server,'listening')
 const host='http://127.0.0.1:'+server.address().port
 const browser=await puppeteer.launch({executablePath:process.env.CHROME || chrome,headless:true,args:['--enable-gpu','--no-first-run','--disable-background-networking','--enable-unsafe-swiftshader',...(action==='cpu'?['--disable-webgl']:[])]})
@@ -29,7 +29,7 @@ try {
   page.on('response',r=>{if (r.status()>=400) failures.push(r.url()+' '+r.status())})
   page.on('pageerror',e=>{console.error(e);failures.push(String(e))})
   page.on('console',m=>{if(m.type()==='error'){failures.push(m.text());console.log(m.text())}})
-  const snap=async id=>{await page.screenshot({path:dir+'/'+id+'.jpg',quality:90})}
+  const snap=async id=>{await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));await page.screenshot({path:dir+'/'+id+'.jpg',quality:90})}
   await page.goto(host+'/infiniteride/',{waitUntil:'domcontentloaded'})
   await page.waitForSelector('#start:enabled',{timeout:30000})
   const metrics=await page.evaluate(()=>{

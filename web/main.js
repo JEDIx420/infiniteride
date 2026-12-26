@@ -1,93 +1,196 @@
 import { setup } from './scene.js'
 import { createBike, stepBike, STEP } from './dynamics.js'
-import { openStorage, profile, save, Discoveries, sell, work } from './journal.js'
+import { openStorage, profile, save, Discoveries, sell, work, remember, settle, advance, tripKey, mapKey, checked, trips, newTrip } from './journal.js'
+import { archive,restore } from './archive.js'
+import { weather } from './atmosphere.js'
+import { names,greeting,local } from './places.js'
 import { Soundscape } from './audio.js'
 import { guitar } from './instrument.js'
 import { chart } from './map.js'
 
-const $=id=>document.getElementById(id), hide=(id,flag=true)=>$(id).hidden=flag
-const names={cafe:'B-Side',coffee:'Kaapi',lodge:'Cloud Rest',fuel:'Mile 9',view:'Blue Gap'}
-const km=n=>n<1?Math.round(n*1000)+' m':n.toFixed(1)+' km', money=n=>'₹'+Math.floor(n).toLocaleString('en-IN')
-const user=profile(), s={bike:createBike(),walk:{x:0,z:0,yaw:0},walking:false,mode:'intro',
-  orbit:0,tilt:0,zoom:46,stride:0,pluck:0,braking:false}
-const b=s.bike,w=s.walk
-Object.assign(b,{x:user.x,z:user.z,yaw:user.yaw})
-const here=()=>s.walking?w:b
-const dist=(a,c)=>Math.hypot(a.x-c.x,a.z-c.z)
-const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
-const keys=new Set(),held=new Map(), audio=new Soundscape()
-let app, near, alertTime, last=performance.now(), accumulator=0, time=0, wageStart=0
-let savedUrl='', lossShown=false, paid=false, hintsUntil=0, dragging=null
+const $=id=>document.getElementById(id),hide=(id,flag=true)=>$(id).hidden=flag
+const km=n=>n<1?Math.round(n*1000)+' m':n.toFixed(1)+' km', money=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:2})
+const dist=(a,c)=>Math.hypot(a.x-c.x,a.z-c.z),clamp=(n,l,h)=>Math.max(l,Math.min(h,n))
+const stamp=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
+const clock=h=>[Math.floor(h),Math.floor(h*60)%60].map(n=>String(n).padStart(2,'0')).join(':')
+const scene=$('scene'),keys=new Set(),held=new Map(),audio=new Soundscape(),tempPhotos=new Map()
+let app,near,alertTime,lossShown=false,last=performance.now(),accumulator=0,time=0,hintsUntil=0,dragging=null
+let savedUrl='',capture=false,activityId='',wageStart=0,lastWork=0,finishAt=0,leaving=false,lost=false
+let active=true,lastSave=0,lastHud=0,sequence=0,recording=false,trace=[]
 function notify(message){
   clearTimeout(alertTime)
   $('toast').textContent=message;$('toast').classList.add('on')
-  alertTime=setTimeout(()=>$('toast').classList.remove('on'),2600)
+  alertTime=setTimeout(()=>$('toast').classList.remove('on'),3200)
 }
 function storageError(){
-  if(!lossShown)notify('Storage unavailable. Your trip may stay in this tab only.')
+  if(!lossShown)notify('Storage unavailable. Export your photos before closing this tab.')
   lossShown=true
 }
 const access=openStorage(storageError)
-const log=new Discoveries(access,()=>{if(s.mode==='map')paintMap()})
+const user=profile(notify)
+const durable=await Promise.race([access(tripKey(user)),new Promise(resolve=>setTimeout(resolve,1700))])
+try{if(durable?.revision>user.revision)Object.assign(user,checked(durable))}catch{storageError()}
+if(!user.revision&&matchMedia('(prefers-reduced-motion: reduce)').matches)user.reduced=true
+for(const r of Object.values(user.receipts))if(r.type==='work')r.closed=true
+const b=Object.assign(createBike(),{x:user.x,z:user.z,yaw:user.yaw,surfaceId:user.surfaceId,height:user.height})
+const w={...user.walk}
+const s={bike:b,walk:w,walking:user.walking,mode:'intro',orbit:0,tilt:0,zoom:46,ev:0,stride:0,pluck:0,braking:false,shelter:0,...weather(user)}
+const here=()=>s.walking?w:b
+const photo=id=>tempPhotos.get(id)||access(id)
+const log=new Discoveries(access,()=>{if(s.mode==='map')paintMap()},mapKey(user),(...args)=>app.visible(...args))
 function persist(){
-  if(s.mode==='intro')return
-  user.x=b.x;user.z=b.z;user.yaw=b.yaw
+  if(s.mode==='intro'||leaving)return
+  Object.assign(user,{x:b.x,z:b.z,yaw:b.yaw,height:b.height,surfaceId:b.surfaceId,walking:s.walking,walk:{...w}})
+  user.revision++
   log.flush()
-  if(!save(user)) storageError()
+  // localStorage is the synchronous unload checkpoint. The matching IndexedDB
+  // snapshot includes the ledger, buyer and any pending camera originals.
+  if(!save(user))storageError()
+  const pending=[...tempPhotos]
+  return access.commit(user,pending).then(ok=>{
+    if(ok)for(const [key] of pending)tempPhotos.delete(key)
+    else storageError()
+    return ok
+  })
 }
 function resetInput(){
-  keys.clear();held.clear();dragging=null
+  keys.clear();held.clear();dragging=null;accumulator=0
   for(const button of document.querySelectorAll('.held'))button.classList.remove('held')
   s.stride=0;s.braking=false
 }
 function mode(next){
   if(savedUrl){URL.revokeObjectURL(savedUrl);savedUrl=''}
+  if(s.mode==='guitar')instrument.stop?.()
   resetInput();s.mode=next;document.body.dataset.mode=next
+  document.body.classList.remove('cruising')
   s.orbit=0;s.tilt=0
   const roam=next==='roam'
   hide('intro',next!=='intro');hide('dash',!roam||s.walking);hide('foot',!roam||!s.walking)
   for(const id of ['tools','move','actions','prompt'])hide(id,!roam)
-  hide('finder',next!=='camera');hide('guitar',next!=='guitar')
-  hide('overlay',roam||['camera','guitar','intro'].includes(next))
+  hide('finder',next!=='camera');hide('guitar',next!=='guitar');hide('warning')
+  hide('session',!['work','break'].includes(next))
+  hide('overlay',roam||['camera','guitar','intro','work','break'].includes(next))
   document.activeElement?.blur()
-  if(roam){hintsUntil=time+7;hud()}
+  if(roam){hintsUntil=time+6;hud()}
 }
 function panel(id,label,title,html){
   mode(id)
   $('label').textContent=label;$('heading').textContent=title;$('content').innerHTML=html
-  $('panel').scrollTop=0
-  $('close').focus({preventScroll:true})
+  $('panel').scrollTop=0;$('close').focus({preventScroll:true})
+}
+function bill(now){
+  if(s.mode==='work'&&active&&!document.hidden&&!lost){
+    work(user,Math.max(0,(now-lastWork)/1000),activityId)
+    $('wages').textContent=money(Math.round((user.cash-wageStart)*100)/100)+' earned'
+    $('minutes').textContent=clock(user.hour)+' · '+Math.floor(user.receipts[activityId]?.seconds||0)+' s active'
+  }
+  lastWork=now
 }
 function back(){
-  if(s.mode==='work'){notify('Session paid  +'+money(user.cash-wageStart));persist()}
   if(s.mode==='intro')return
-  mode('roam')
+  if(s.mode==='work'){
+    bill(performance.now())
+    if(user.receipts[activityId])user.receipts[activityId].closed=true
+    notify('Session paid  +'+money(user.cash-wageStart));audio.effect?.('zip')
+  }
+  mode('roam');persist()
+}
+function flags(){
+  document.body.classList.toggle('left',user.leftHand)
+  document.body.classList.toggle('reduced',user.reduced)
 }
 function pause(){
   persist()
   panel('pause',money(user.cash)+'  ·  '+km(user.km),'Take a break',`
-    <div class="row"><span>Fuel  ${Math.ceil(user.fuel)}%</span><span>${user.shots.length} photo${user.shots.length===1?'':'s'} · ${user.gigs} gig${user.gigs===1?'':'s'}</span></div>
-    <p>WASD or arrows to ride and turn. Space brakes. Hold S to back up. E parks or mounts. Drag the view to look around.</p>
+    <div class="row"><span>Fuel  ${Math.ceil(user.fuel)}%</span><span>${user.shots.length} photos · ${user.gigs} sets</span></div>
+    <p>WASD or arrows to move. Space brakes. Hold S to back up. E parks or mounts. Drag to look around.</p>
     <p>Walk up to a stop and press F. Try C for camera, G for guitar or M for your map.</p>
     <button class="primary" id="resume">Resume</button>
-    <button id="photos">View photos</button>
-    <button id="mute">Sound · ${user.muted?'Off':'On'}</button>
-    <button id="quality" ${app.renderer.isSoftware?'disabled':''}>Graphics · ${app.renderer.isSoftware?'CPU preview':user.quality}</button>
-    ${s.walking?'<button id="recover">Walk back to bike</button>':''}
-  `)
+    <button id="photos">Photo journal</button>
+    <button id="settings">Controls, sound &amp; graphics</button>
+    <button id="trips">Saved journeys</button>
+    ${s.walking?'<button id="recover">Return to the motorcycle</button>':''}`)
   $('resume').onclick=back
-  $('mute').onclick=()=>{user.muted=!user.muted;audio.start(user.muted);pause()}
-  $('quality').onclick=()=>{user.quality=({auto:'eco',eco:'high',high:'auto'})[user.quality];app.resize();pause()}
-  $('photos').onclick=()=>album(false)
-  if($('recover'))$('recover').onclick=()=>{s.walking=false;app.refresh(b);back()}
+  $('settings').onclick=settings
+  $('trips').onclick=journeys
+  $('photos').onclick=()=>album()
+  if($('recover'))$('recover').onclick=()=>{s.walking=false;app.refresh(b,s,time);back()}
+}
+function settings(){
+  const toggle=(k,l)=>'<label>'+l+'<input type="checkbox" id="'+k+'" '+(user[k]?'checked':'')+'></label>'
+  const range=(k,l,min,max)=>'<label>'+l+'<input type="range" min="'+min+'" max="'+max+'" step=".05" id="'+k+'" value="'+user[k]+'"></label>'
+  const select=(k,l,choices)=>'<label>'+l+'<select id="'+k+'">'+Object.entries(choices).map(([v,t])=>'<option value="'+v+'" '+(String(user[k])===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'
+  panel('settings','Preferences','Make it yours',
+    toggle('muted','Mute all sound')+range('volume','Volume',0,1)+
+    select('quality','Graphics',{auto:'Adaptive',high:'High',eco:'Battery saver'})+
+    toggle('reduced','Reduce motion')+toggle('leftHand','Swap hand controls')+
+    range('steering','Steering sensitivity',.4,1.5)+range('roll','Camera roll',0,.55)+
+    select('shoulder','Walking camera',{'1':'Right','-1':'Left'})+
+    select('clockRate','Minutes per hour',{90:'1½',180:'3',360:'6',3600:'Real time'}).replace('value="'+user.clock+'"','value="'+user.clock+'" selected')+
+    select('weather','Weather',{auto:'Local weather',clear:'Clear',mist:'Hill mist',rain:'Monsoon'})+
+    '<button id="done" class="primary">Done</button>')
+  for(const field of $('content').querySelectorAll('input,select'))field.oninput=()=>{
+    const k=field.id==='clockRate'?'clock':field.id
+    user[k]=field.type==='checkbox'?field.checked:typeof user[k]==='number'?Number(field.value):field.value
+    if(k==='quality')app.resize()
+    if(k==='muted')audio.start(user.muted)
+    flags()
+  }
+  $('done').onclick=back
+}
+function download(blob,name){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(blob);a.download=name;a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+async function journeys(){
+  const previous=trips().filter(p=>p.world!==user.world)
+  panel('trips',user.world,'Saved journeys',`
+    <p>Day ${user.day} · ${clock(user.hour)} · ${km(user.km)}<br>Private to this browser. ${lossShown?'Some changes could not be saved.':''}</p>
+    <small id="usage"></small>
+    <button id="export">Export trip with images</button>
+    <button id="import">Load a trip file</button>
+    <button id="new">Start a separate trip</button>
+    ${previous.map((p,i)=>'<button data-trip="'+i+'">Resume '+p.world+' · '+km(p.km)+'</button>').join('')}
+    <button id="trace">${recording?'Download input recording':'Record ride inputs'}</button>`)
+  const reload=p=>{
+    if(!save(p))return storageError()
+    leaving=true;location.reload()
+  }
+  $('new').onclick=()=>reload(newTrip(Math.floor(Math.random()*2147483647)))
+  for(const el of $('content').querySelectorAll('[data-trip]'))el.onclick=()=>reload(previous[el.dataset.trip])
+  $('export').onclick=async()=>{
+    try{await persist();download(await archive(user,access,log,photo),user.world+'.json')}
+    catch(e){notify(e.message)}
+  }
+  $('import').onclick=()=>$('restoreFile').click()
+  $('restoreFile').onchange=async e=>{
+    const file=e.target.files[0];e.target.value=''
+    if(!file)return
+    panel('confirm','Import','Restore trip?','<p>This will replace progress in the matching world. Export your current journey first to keep a copy.</p><button id="confirm">Restore this file</button><button id="cancel">Cancel</button>')
+    $('cancel').onclick=journeys
+    $('confirm').onclick=async()=>{
+      $('confirm').disabled=true
+      try{await restore(file,access);leaving=true;location.reload()}catch{notify('Could not load this trip. Check the file and available storage.');journeys()}
+    }
+  }
+  $('trace').onclick=()=>{
+    if(recording)download(new Blob([JSON.stringify(trace)]),'ride-inputs.json')
+    else trace=[{world:user.world,step:STEP,bike:{...b},tick:sequence}]
+    recording=!recording;back()
+  }
+  try{
+    const size=await navigator.storage.estimate()
+    if($('usage'))$('usage').textContent=(size.usage/1048576).toFixed(1)+' MB in browser storage'
+  }catch{}
 }
 function paintMap(){
   if($('chart'))chart($('chart'),here(),b,s.walking,app.land,log,names)
 }
 function map(){
   panel('map','180 m radius  ·  North up','Field notes',`
-    <canvas width="580" height="580" id="chart" aria-label="Visible roads in your area"></canvas>
-    <p>Only the places you have passed appear here. ${s.walking?'Orange marks your parked bike.':''}</p>
+    <canvas width="580" height="580" id="chart" aria-label="Explored roads in your area"></canvas>
+    <p>Only places you have seen appear here. ${s.walking?'Orange marks your parked bike.':''}</p>
     <div class="row"><span>${km(user.km)} ridden</span><span>${money(user.cash)}</span></div>`)
   paintMap()
 }
@@ -98,104 +201,117 @@ function mount(){
   }else{
     if(Math.abs(b.speed)>.45)return notify('Brake to a stop before parking')
     const spots=[-Math.PI/2,Math.PI/2,Math.PI,0].map(a=>({
-      x:b.x+1.48*Math.sin(a-b.yaw),z:b.z-1.48*Math.cos(a-b.yaw),yaw:b.yaw
+      x:b.x+1.48*Math.sin(a-b.yaw),z:b.z-1.48*Math.cos(a-b.yaw),yaw:b.yaw,surfaceId:b.surfaceId,height:b.height
     }))
-    const spot=spots.find(p=>!app.blocked(p.x,p.z,.32))
+    const spot=spots.find(p=>!app.blocked(p.x,p.z,.32)&&Math.abs(app.height(p)-app.height(b))<.72)
     if(!spot)return notify('Find more space to park')
+    s.bootSide=spot===spots[1]?1:-1
     Object.assign(w,spot);s.walking=true
     b.speed=b.lean=b.rollRate=b.bar=b.throttle=b.steer=0
-    persist()
   }
-  back()
+  audio.effect?.('zip');back()
+}
+function meter(){
+  $('meter').textContent=Math.round(12/Math.tan(s.zoom*Math.PI/360))+' mm · '+(s.ev>0?'+':'')+s.ev.toFixed(1)+' EV'
 }
 function camera(){
-  if(!s.walking)return notify('Park with E or tap Park to take a photo')
-  mode('camera')
+  if(!s.walking)return notify('Park first to take a photo')
+  mode('camera');meter()
 }
-const tempPhotos = new Map()
 async function shutter(){
-  const now=Date.now(),id='frame:'+now
+  if(capture||s.mode!=='camera')return
+  capture=true
+  const shot={id:'frame:'+stamp(),sold:false,km:user.km,world:user.world,hour:user.hour,day:user.day,x:w.x,z:w.z,ev:s.ev,fov:s.zoom}
   app.draw(s,0,time)
   audio.click()
-  const blob=await new Promise(resolve=>$('scene').toBlob(resolve,'image/jpeg',.91))
-  if(!blob) return notify('Could not capture this frame')
-  const ok=await access(id,blob)
-  if(!ok)tempPhotos.set(id,blob)
-  user.shots.push({id, sold:false,km:user.km})
+  const blob=await new Promise(resolve=>scene.toBlob(resolve,'image/jpeg',.93))
+  capture=false
+  if(!blob)return notify('Could not capture this frame')
+  tempPhotos.set(shot.id,blob)
+  user.shots.push(shot)
   persist()
-  notify(ok?'Photograph saved to your album':'Photo kept in this tab only')
+  if(s.mode==='camera')album(null,user.shots.length-1,true)
 }
-async function album(sales,index=user.shots.length-1) {
+async function album(place=null,index=user.shots.length-1,review=false) {
   const shot=user.shots[index]
   if(!shot)return panel('album','Photo journal','No photographs yet','<p>Walk off the road and press C to frame a shot.</p>')
   panel('album','Photo '+(index+1)+' of '+user.shots.length,km(shot.km),`
     <img id="print" alt="Your photograph"><a id="download" download="ride-${index+1}.jpg">Save image</a>
-    <div class="row"><button id="prev" ${index===0?'disabled':''}>Previous</button>
-    <button id="next" ${index===user.shots.length-1?'disabled':''}>Next</button></div>
-    ${shot.sold?'<p>Print sold · ₹250</p>':sales?'<button class="primary" id="sell" disabled>Sell a print · ₹250</button>':'<p>Visit a café or lodge on foot to sell a print.</p>'}`)
-  $('prev').onclick=()=>album(sales,index-1)
-  $('next').onclick=()=>album(sales,index+1)
-  const img=$('print'),blob=tempPhotos.get(shot.id)||await access(shot.id)
+    ${review?'<button class="primary" id="again">Keep and take another</button>':
+    '<div class="row"><button id="prev" '+(index===0?'disabled':'')+'>Previous</button><button id="next" '+(index===user.shots.length-1?'disabled':'')+'>Next</button></div>'}
+    ${shot.sold?'<p>Print sold · ₹250</p>':place?'<button class="primary" id="sell" disabled>Hang at '+names[place.kind]+' · ₹250</button>':'<p>Kept in your album. Offer a print at a café or lodge.</p>'}`)
+  if(review)$('again').onclick=camera
+  else{$('prev').onclick=()=>album(place,index-1);$('next').onclick=()=>album(place,index+1)}
+  const img=$('print'),blob=await photo(shot.id)
   if(!img.isConnected)return
   if(!blob){img.alt='Image unavailable in this browser';hide('download');return}
   img.src=savedUrl=URL.createObjectURL(blob);$('download').href=savedUrl
   if($('sell')){
     $('sell').disabled=false
-    $('sell').onclick=()=>{if(sell(user,shot.id)){persist();notify('Print sold  +₹250');album(true,index)}}
+    $('sell').onclick=()=>{if(sell(user,shot.id,place)){persist();notify('Print exhibited  +₹250');album(place,index)}}
   }
 }
-function paidVenue(){return near&&['cafe','coffee'].includes(near.kind)&&dist(near,w)<6}
-const instrument=guitar(audio,notes=>{
-  s.pluck=1
-  if(!paid && notes>=18 && paidVenue()){
-    paid=true;user.cash+=350;user.gigs++;persist()
+const instrument=guitar(audio,(notes,attack)=>{
+  if(s.mode!=='guitar')return
+  s.pluck=1;s.attack=attack
+  if(s.stage&&settle(user,activityId,'gig',s.stage,notes)){
     $('gig').textContent='The house paid ₹350'
-    notify('Live set  +₹350')
+    notify('Live set  +₹350');persist()
   }
 })
-function perform(){
+function perform(stage=null){
   if(!s.walking)return notify('Park first to unpack your guitar')
-  mode('guitar');instrument.reset();paid=false
-  $('gig').textContent=paidVenue()?'Live at '+names[near.kind]:'Acoustic · Free play'
+  mode('guitar');s.stage=stage;instrument.reset();s.attack=null;activityId='set:'+stamp()
+  $('gig').textContent=stage?'Live at '+names[stage.kind]:'Acoustic · Free play'
+  audio.effect?.('zip')
 }
 function interact(){
-  if(!near||!s.walking||dist(near,w)>=6)return notify('Walk up to the entrance')
-  const kind=near.kind
-  const cafe=paidVenue()
+  if(!near||!s.walking||dist(near,w)>=9)return notify('Walk up to the entrance')
+  const place=near,kind=place.kind,cafe=kind==='cafe'||kind==='coffee'
+  const memory=remember(user,place)
+  memory.visits++;memory.day=user.day
   const html=cafe?
-    '<p>Choose a table. An hour of laptop work takes one minute here. Leave whenever you like.</p><button class="primary" id="work">Open laptop · ₹750 / hour</button><button id="gigHere">Play a set · ₹350</button><button id="sip">Order coffee · ₹60</button>':
-    kind==='fuel'?'<p>Your tank is '+Math.ceil(user.fuel)+'% full. A touring pass covers every refill.</p><button id="refill">Top up for free</button>':
-    kind==='lodge'?'<p>Stay for the night and set out again in the morning.</p><button id="sleep">Sleep until sunrise · ₹600</button>':
-    '<p>Look back at the road you took to get here.</p><button id="shootHere">Frame a photograph</button>'
-  panel('venue',money(user.cash),names[kind],html+(cafe||kind==='lodge'?'<button id="offer">Offer a photograph</button>':''))
+    '<button class="primary" id="work">Open laptop · ₹750 / hour</button><button id="gigHere">Play a set · ₹350</button><button id="sip">Order coffee · ₹60</button>':
+    kind==='fuel'?'<p>Your tank is '+Math.ceil(user.fuel)+'% full.</p><button id="refill">Top up for free</button>':
+    kind==='lodge'?'<button id="sleep">Sleep until sunrise · ₹600</button>':
+    '<button id="shootHere">Frame a photograph</button>'
+  panel('venue',money(user.cash),names[kind],'<p>'+greeting(kind,memory)+'</p>'+html+
+    (cafe||kind==='lodge'?'<button id="offer">Offer a photograph</button>':''))
   if($('work'))$('work').onclick=()=>{
-    s.workplace=near;lastWork=performance.now()
-    wageStart=user.cash
-    panel('work','Billed by the minute','Laptop open',`
-      <p>Working at ${names[kind]} · ₹750 per in-game hour</p>
-      <div class="row"><strong id="wages">₹0 earned</strong><span id="minutes">0 min</span></div>
-      <button id="finish" class="primary">Close laptop</button>`)
-    $('finish').onclick=back
+    s.workplace=place;wageStart=user.cash;activityId='work:'+stamp()
+    mode('work');lastWork=performance.now()
+    $('wages').textContent='Opening laptop'
+    $('minutes').textContent='₹750 per active minute'
+    $('finish').textContent='Close laptop'
+    audio.effect?.('zip')
   }
-  if($('gigHere'))$('gigHere').onclick=perform
-  if($('offer'))$('offer').onclick=()=>album(true)
+  if($('gigHere'))$('gigHere').onclick=()=>perform(place)
+  if($('offer'))$('offer').onclick=()=>album(place)
   if($('shootHere'))$('shootHere').onclick=camera
-  if($('refill'))$('refill').onclick=()=>{user.fuel=100;notify('Full tank');persist();back()}
-  function pay(fee,hour,text){
-    const covered=user.cash<fee
-    if(!covered)user.cash-=fee
-    user.hour=hour;notify(covered?'Travel pass covered the bill':text);persist();back()
+  function takeBreak(activity){
+    mode('break');s.activity=activity;s.stop=place;activityId=activity+':'+stamp()
+    finishAt=time+(user.reduced?.45:2.45)
+    $('wages').textContent=({coffee:'Making filter coffee',sleep:'Settling in',fuel:'Filling up'})[activity]
+    $('minutes').textContent=names[kind]
+    $('finish').textContent='Cancel';audio.effect?.(activity)
   }
-  if($('sip'))$('sip').onclick=()=>pay(60,(user.hour+.5)%24,'Filter coffee · 30 minutes later')
-  if($('sleep'))$('sleep').onclick=()=>pay(600,7.15,'A new morning at Cloud Rest')
+  if($('refill'))$('refill').onclick=()=>takeBreak('fuel')
+  if($('sip'))$('sip').onclick=()=>takeBreak('coffee')
+  if($('sleep'))$('sleep').onclick=()=>takeBreak('sleep')
+}
+function completeBreak(){
+  if(!settle(user,activityId,s.activity,s.stop))return back()
+  const free=s.activity!=='fuel'&&!user.receipts[activityId].paise
+  notify(free?'Travel pass covered the bill':({coffee:'Filter coffee · 30 minutes later',sleep:'A new morning at Cloud Rest',fuel:'Full tank'})[s.activity])
+  back()
 }
 function hud(){
   const p=here()
   near=app.land.stops().find(v=>dist(p,v)<19)
-  const walking=s.walking, atDoor=walking&&near&&dist(p,near)<6
-  $('region').textContent=near?names[near.kind]:'Western Ghats'
-  const m=Math.floor(user.hour*60)
-  $('clock').textContent=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')+'  ·  '+km(user.km)
+  const walking=s.walking,atDoor=walking&&near&&dist(p,near)<9
+  s.shelter=atDoor&&local(near,w.x,w.z)[1]<-1.3?1:0
+  $('region').textContent=near?names[near.kind]:(s.region||'Western Ghats')
+  $('clock').textContent=clock(user.hour)+'  ·  '+km(user.km)
   $('speed').textContent=Math.round(Math.abs(b.speed)*3.6)
   $('gear').textContent=b.speed<0?'R':b.gear
   $('revs').style.strokeDasharray=(Math.min(b.rpm/10500,1)*71)+' 100'
@@ -203,36 +319,57 @@ function hud(){
   $('mount').textContent=walking?'Ride':'Park'
   $('go').textContent=walking?'Walk':'Ride';$('brake').textContent=walking?'Back':'Brake'
   hide('mount',walking?dist(w,b)>3:Math.abs(b.speed)>.45)
+  hide('warning',walking||user.fuel>=12)
   hide('visit',!atDoor)
-  if(atDoor)$('visit').textContent=names[near.kind]+'  ↗'
+  hide('music',!walking);hide('photo',!walking)
+  document.body.classList.toggle('cruising',!walking&&time>hintsUntil&&b.speed>2)
+  if(atDoor)$('visit').textContent='Visit '+names[near.kind]+'  ↗'
   $('prompt').textContent=atDoor?'F   Visit '+names[near.kind]:time>hintsUntil?'':walking?'WASD   Walk     ·     C   Camera     ·     G   Guitar':'WASD   Ride     ·     Space   Brake     ·     E   Park'
 }
-
 function begin(){
+  if(!app||lost)return
   audio.start(user.muted)
-  mode('roam')
+  mode('roam');log.observe(here().x,here().z)
 }
 $('start').onclick=begin
-$('close').onclick=$('putaway').onclick=$('pack').onclick=back
-$('map').onclick=map;$('music').onclick=perform;$('photo').onclick=camera
+$('finish').onclick=$('close').onclick=$('putaway').onclick=$('pack').onclick=back
+$('map').onclick=map;$('music').onclick=()=>perform();$('photo').onclick=camera
 $('pause').onclick=pause;$('mount').onclick=mount;$('visit').onclick=interact
 $('shutter').onclick=shutter
-$('zoom').onclick=()=>s.zoom=Math.max(18,s.zoom-5)
-$('wide').onclick=()=>s.zoom=Math.min(78,s.zoom+5)
+function zoom(amount){s.zoom=clamp(s.zoom+amount,18,78);meter()}
+function ev(amount){s.ev=clamp(s.ev+amount,-2,2);meter()}
+$('zoom').onclick=()=>zoom(-5)
+$('wide').onclick=()=>zoom(5)
+$('lighter').onclick=()=>ev(.5)
+$('darker').onclick=()=>ev(-.5)
 $('overlay').onclick=e=>{if(e.target===$('overlay'))back()}
 addEventListener('keydown',e=>{
   const code=e.code
   if(e.metaKey||e.altKey||e.ctrlKey||!app)return
-  if((code==='Space'||code==='Enter')&&e.target instanceof HTMLButtonElement)return
-  if(code==='Tab')return
+  if(code==='Escape'){
+    if(!e.repeat){if(s.mode==='roam')pause();else back()}
+    return
+  }
+  if(code==='Tab'){
+    if(!$('overlay').hidden){
+      const focusable=$('panel').querySelectorAll('button:not(:disabled),a[href],input,select')
+      const first=focusable[0],last=focusable[focusable.length-1]
+      if(e.shiftKey&&e.target===first){e.preventDefault();last.focus()}
+      if(!e.shiftKey&&e.target===last){e.preventDefault();first.focus()}
+    }
+    return
+  }
+  if(e.target.matches?.('input,select,textarea'))return
+  if((code==='Space'||code==='Enter')&&e.target instanceof HTMLButtonElement&&e.target.matches(':focus-visible'))return
   if(code.startsWith('Arrow')||code==='Space')e.preventDefault()
   if(e.repeat)return
   if(s.mode==='intro'){if(code==='Enter'||code==='Space')begin();return}
-  if(code==='Escape'){if(s.mode==='roam')pause();else back();return}
-  if(s.mode==='guitar'){if(code==='KeyG')back();else instrument.key(code);return}
+  if(s.mode==='guitar'){if(code==='KeyG')back();else instrument.key(code,e);return}
   if(s.mode==='camera'){
     if(code==='KeyC')back()
     else if(code==='Space'||code==='Enter')shutter()
+    else if(code==='Minus'||code==='Equal')zoom(code==='Equal'?-5:5)
+    else if(code==='BracketLeft'||code==='BracketRight')ev(code==='BracketLeft'?-.5:.5)
     else keys.add(code)
     return
   }
@@ -250,9 +387,9 @@ for(const el of document.querySelectorAll('[data-key]')){
     held.delete(e.pointerId);el.classList.remove('held')
   }
 }
-const scene=$('scene')
+
 scene.onpointerdown=e=>{
-  if(!['roam','camera','intro'].includes(s.mode))return
+  if(!['roam','camera','intro','work','guitar','break'].includes(s.mode))return
   scene.setPointerCapture(e.pointerId);dragging=[e.clientX,e.clientY,e.pointerId]
 }
 scene.onpointermove=e=>{
@@ -264,77 +401,104 @@ scene.onpointermove=e=>{
 }
 scene.onpointerup=scene.onpointercancel=scene.onlostpointercapture=()=>dragging=null
 scene.onwheel=e=>{
-  if(s.mode==='camera'){s.zoom=clamp(s.zoom+e.deltaY*.05,18,78);e.preventDefault()}
+  if(s.mode==='camera'){zoom(e.deltaY*.05);e.preventDefault()}
 }
-addEventListener('blur',()=>{resetInput();persist()})
-document.addEventListener('visibilitychange',()=>{
-  last=lastWork=performance.now();resetInput()
-  if(document.hidden){persist();audio.ctx?.suspend()}
-  else audio.ctx?.resume().catch(()=>{})
-})
-addEventListener('pagehide',persist)
+
+function suspend(){
+  bill(performance.now());active=false;resetInput();persist()
+  if(s.mode==='guitar')back()
+  audio.ctx?.suspend().catch(()=>{})
+}
+function resume(){
+  if(document.hidden||lost)return
+  active=true;last=lastWork=performance.now();accumulator=0
+  audio.ctx?.resume().catch(()=>{})
+}
+addEventListener('blur',suspend)
+addEventListener('focus',resume)
+addEventListener('resize',resetInput)
+document.addEventListener('visibilitychange',()=>document.hidden?suspend():resume())
+addEventListener('pagehide',()=>{bill(performance.now());persist()})
+scene.addEventListener('webglcontextlost',e=>{e.preventDefault();suspend();lost=true;notify('Graphics interrupted. Your trip is saved.')})
+scene.addEventListener('webglcontextrestored',()=>{lost=false;app.resize();resume();notify('Graphics restored')})
 const down=(...codes)=>codes.some(k=>keys.has(k)||[...held.values()].includes(k))
+const prevB={},prevW={},visualBike={},visualWalk={}
 function physics(dt){
-  const turn=+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight')
+  const turn=(+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight'))
   const forward=down('KeyW','ArrowUp'),reverse=down('KeyS','ArrowDown')
   if(s.mode==='camera'){
     s.orbit+=turn*dt*1.2;s.tilt=clamp(s.tilt+(+forward-+reverse)*dt,-1.28,1.28)
   }
-  if(s.mode==='work'){
-    $('wages').textContent=money(user.cash-wageStart)+' earned'
-    $('minutes').textContent=Math.floor((user.cash-wageStart)/750*60)+' min'
-  }
   if(s.mode!=='roam')return
   if(s.walking){
+    Object.assign(prevW,w)
     w.yaw+=turn*2.24*dt
     s.stride=(+forward-+reverse)*(down('ShiftLeft','ShiftRight')?4.4:2.15)
     const x=w.x-Math.sin(w.yaw)*s.stride*dt,z=w.z-Math.cos(w.yaw)*s.stride*dt
-    if(!app.blocked(x,z,.26)&&Math.hypot(x-b.x,z-b.z)>.64){w.x=x;w.z=z}
-    else s.stride=0
-    if(dragging===null&&s.stride!==0)s.orbit*=Math.exp(-dt*3)
+    if(!app.blocked(x,z,.26)&&Math.hypot(x-b.x,z-b.z)>.64){
+      w.x=x;w.z=z
+      const surface=app.land.surface?.(x,z,w.height,w.surfaceId)
+      if(surface){w.height=surface.height;w.surfaceId=surface.surfaceId}
+    }else s.stride=0
+    if(!dragging&&s.stride!==0)s.orbit*=Math.exp(-dt*3)
   }else{
-    const x=b.x,z=b.z, asphalt=app.land.roadDistance(x,z)<4.2
-    const dx=Math.sin(b.yaw)*.68,dz=Math.cos(b.yaw)*.68
-    const grade=(app.land.ground(x-dx,z-dz)-app.land.ground(x+dx,z+dz))/1.36
+    Object.assign(prevB,b)
+    const {x,z}=b
     s.braking=down('Space')||reverse
-    stepBike(b,{turn,throttle:forward?1:0,brake:down('Space')?1:0,reverse,asphalt,grade},dt)
-    if(app.blocked(b.x,b.z,.96)){b.x=x;b.z=z;b.speed=0}
-    const kmStep=Math.hypot(b.x-x,b.z-z)/1000
-    user.km+=kmStep;user.fuel-=kmStep/3.2
+    const controls={turn:turn*user.steering,throttle:+forward,brake:+down('Space'),reverse,land:app.land,wetness:s.wetness}
+    if(recording&&trace.length<216000)trace.push([sequence,controls.turn,controls.throttle,controls.brake,+reverse,s.wetness])
+    sequence++
+    stepBike(b,controls,dt)
+    if(app.blocked(b.x,b.z,.75,true)){b.x=x;b.z=z;b.speed=0}
+    const delta=Math.hypot(b.x-x,b.z-z)/1000
+    user.km+=delta;user.fuel-=delta/3.2
     if(user.fuel<=0){user.fuel=100;notify('Touring pass · Free roadside refill')}
     if(!dragging&&Math.abs(b.speed)>1){s.orbit*=Math.exp(-dt*4);s.tilt*=Math.exp(-dt*4)}
   }
-  user.hour=(user.hour+dt/180)%24
+  advance(user,dt/user.clock)
   log.observe(here().x,here().z)
 }
-let lastHud=0,lastSave=0
+function interpolated(dst,from,to,t){
+  Object.assign(dst,to)
+  if(from.x===undefined||dist(from,to)>1.6)return dst
+  for(const k of ['x','z','lean','steer'])if(k in from)dst[k]=from[k]+(to[k]-from[k])*t
+  const yaw=to.yaw-from.yaw
+  dst.yaw=from.yaw+Math.atan2(Math.sin(yaw),Math.cos(yaw))*t
+  return dst
+}
 function frame(now){
   const dt=Math.max(0,Math.min(.1,(now-last)/1000));last=now
-  if(!document.hidden){
+  if(!document.hidden&&!lost&&active){
     time+=dt
-    if(s.mode==='work')work(user,Math.max(0,Math.min(1,(now-lastWork)/1000)))
+    if(s.mode==='work')bill(now)
+    if(s.mode==='break'&&time>=finishAt)completeBreak()
+    if(s.mode==='guitar')advance(user,dt/user.clock)
+    s.region=app.land.region?.(here().x,here().z)||'Monsoon hills'
+    Object.assign(s,weather(user,s.region))
     accumulator+=dt
     while(accumulator>=STEP){physics(STEP);accumulator-=STEP}
     s.pluck*=Math.exp(-dt*10)
     if(now-lastHud>90){
       if(s.mode==='roam')hud()
-      audio.update(b,!s.walking&&s.mode==='roam',user.muted||s.mode==='intro')
+      audio.update(b,!s.walking&&s.mode==='roam',user.muted||s.mode==='intro',{
+        wetness:s.wetness,rain:s.rain,stride:s.stride,venue:near?.kind,region:s.region,mode:s.mode,hour:user.hour,
+        shelter:s.mode==='work'?1:s.shelter,walking:s.walking,volume:user.volume
+      })
       lastHud=now
     }
     if(now-lastSave>4200){persist();lastSave=now}
-    if(!app.renderer.isSoftware || frame.width!==innerWidth || frame.height!==innerHeight || s.mode==='roam' || s.mode==='camera' || s.mode==='guitar' ||
-       s.mode==='work' || dragging || frame.mode!==s.mode || frame.orbit!==s.orbit)app.draw(s,dt,time)
-    frame.width=innerWidth;frame.height=innerHeight;frame.mode=s.mode;frame.orbit=s.orbit
+    const roaming=s.mode==='roam'
+    if(!app.renderer.isSoftware||roaming||['camera','guitar','work','break'].includes(s.mode)||dragging||frame.mode!==s.mode||frame.size!==innerWidth+innerHeight){
+      const t=accumulator/STEP
+      app.draw(roaming?{...s,bike:s.walking?b:interpolated(visualBike,prevB,b,t),walk:s.walking?interpolated(visualWalk,prevW,w,t):w}:s,dt,time)
+    }
+    frame.mode=s.mode;frame.size=innerWidth+innerHeight
   }
-  lastWork=now
   requestAnimationFrame(frame)
 }
-let lastWork=last
 try{
-  app=setup(scene,user)
-  app.draw(s,0,0)
-  log.observe(b.x,b.z)
-  $('start').textContent=user.km>.01?'Continue ride':'Start riding'
+  flags();app=setup(scene,user,photo);app.draw(s,0,0)
+  $('start').textContent=user.revision?'Continue journey':'Start riding'
   $('start').disabled=false
   if(app.renderer.isSoftware)$('error').textContent='CPU preview · Enable WebGL 2 for full detail.'
   requestAnimationFrame(frame)

@@ -20,7 +20,7 @@ const matte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.
 const lamps = new THREE.MeshBasicMaterial({ vertexColors: true });
 const chrome = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.43, roughness: 0.30 });
 
-function batch(material) {
+export function batch(material=matte) {
   const pos = [], normals = [], indices = [], colors = [];
   const matrix = new THREE.Matrix4(), normalMatrix = new THREE.Matrix3();
   const point = new THREE.Vector3(), tint = new THREE.Color();
@@ -84,7 +84,7 @@ function letterboard(group, kind, x, y, z, w, h) {
   group.add(mesh);
 }
 
-export function makeVenue(kind) {
+export function makeVenue(kind, district='Monsoon hills') {
   if (!Object.hasOwn(names, kind)) throw new Error('Unknown venue ' + kind);
   const group = new THREE.Group();
   group.name = names[kind][0];
@@ -218,11 +218,69 @@ export function makeVenue(kind) {
     const inn=kind==='lodge', height=inn?6.5:3.75;
     box(0,0.16,-4.77,10.5,0.32,7.18,dark);
     for (let i=0;i<11;i++) box(0,0.345,-1.29-i*0.23,10.5,0.052,0.22,i%2?teak:oak);
-    box(0,0.37+(height-0.37)/2,-6.10,9.94,height-0.37,4.5,inn?cream:green);
-    box(0,0.77,-6.10,10,0.8,4.58,teak);
-    const door=inn?0:-0.42;
-    box(door,1.53,-3.81,1.37,2.34,0.17,dark);
-    windowPane(door,1.88,-3.73,0.95,1.13);
+    const finish=inn?cream:({'Reservoir':0x2a5a66,'Rain forest':0x8d4934,'Laterite coast':0xa64829,'Dry plateau':0xb57545,'Hill town':0x465b70})[district]||green;
+    // Open central door, a deep arcade and walkable interior. Keep a continuous
+    // floor from the top step to the bedroom at the back of Cloud Rest.
+    const ceiling=inn?3.45:height;
+    box(0,.344,-6.11,10,.055,4.5,teak);
+    box(0,(height+.37)/2,-8.24,10,height-.37,.18,finish);
+    box(0,ceiling,-6.1,10,.12,4.5,dark);
+    if(inn)box(0,4.97,-6.1,10,3,4.5,cream);
+    box(0,3,-3.88,2, .86,.15,finish);
+    for(const side of [-1,1]){
+      box(side*4.89,(ceiling+.37)/2,-6.08,.19,ceiling-.37,4.34,finish);
+      box(side*2.9,(ceiling+.37)/2,-3.88,4.13,ceiling-.37,.15,finish);
+      box(side*.86,1.49,-3.83,.14,2.36,.26,dark);
+      box(side*2.92,.69,-3.79,4.17,.63,.09,teak);
+      box(side*2.92,.69,-3.99,4.17,.63,.09,teak);
+      column(side*.85,-3.73,.35,2.68);
+    }
+    box(0,2.69,-3.76,2,.17,.28,teak);
+    for(let i=0;i<12;i++)box(-4.58+i*.83,ceiling-.08,-6.06,.085,.12,4.35,teak);
+    // Reception, steel filter, bottles, crockery and a tiled backsplash.
+    box(-2.62,.91,-5.77,3.31,1.08,.73,teak);
+    box(-2.62,1.45,-5.77,3.48,.096,.84,oak);
+    for(let i=0;i<26;i++)box(-4.19+.125*i,.91,-5.4,.073,.93,.042,dark);
+    for(const y of [.94,1.59,2.24]){
+      box(-2.65,y,-7.91,3.67,.082,.39,oak);
+      for(let j=0;j<12;j++){
+        const x=-4.24+j*.286;
+        cyl(x,y+.187,-7.87,.156,.295,[0xb7682b,0x304934,0x773335,0x416568][j%4],metal);
+        cyl(x,y+.205,-7.87,.16,.115,cream);
+        cyl(x,y+.386,-7.87,.084,.11,dark);
+        cyl(x,y+.441,-7.87,.09,.037,brass,metal);
+      }
+    }
+    for(const x of [-3.92,-3.57,-3.22]){
+      cyl(x,1.74,-5.8,.28,.51,0xb9afa3,metal);
+      cyl(x,2.01,-5.8,.317,.07,brass,metal);
+      rod([x,1.68,-5.74],[x,1.68,-5.57],.045,dark);
+    }
+    for(let i=0;i<4;i++){
+      cyl(-1.32-i*.21,1.594,-5.65,.116,.184,cream,solid,pot);
+      cyl(-1.32-i*.21,1.683,-5.65,.099,.01,dark);
+    }
+    for(const x of [-3,0,3]){
+      rod([x,ceiling,-5.01],[x,2.87,-5.01],.02,ink);
+      cyl(x,2.82,-5.01,.38,.21,brass,metal,pot);
+      solid.add(sphere,vec(x,2.74,-5.01),vec(.25,.23,.25),0xffdd99,rot());
+      cyl(x,2.71,-5.01,.34,.09,0xffd089,bright);
+    }
+    // Recess for a player's actual photograph and brass picture light.
+    box(1.97,2.06,-8.11,2.32,1.57,.12,dark);
+    box(1.97,2.06,-8.036,2.22,1.46,.038,cream);
+    box(1.97,2.06,-8.009,1.97,1.21,.022,green);
+    box(1.97,2.93,-7.86,.89,.046,.086,brass,0,metal);
+    if(inn){
+      box(3.19,.59,-6.87,2.87,.43,2.07,dark);
+      box(3.19,.87,-6.87,2.85,.22,2.04,cream);
+      box(3.03,1,-6.87,2.49,.07,2.06,green);
+      for(const z of [-7.32,-6.41])solid.add(sphere,vec(4.27,1.07,z),vec(.66,.27,.82),0xffebc7,rot());
+      box(1.1,1.08,-6.84,.12,1.36,2.66,oak);
+    }else{
+      coffeeTable(3.09,-6.22,.37,false);
+      plant(4.19,.37,-7.59,1.53);
+    }
     for (const signX of [-1,1]) {
       windowPane(signX*2.99,2.0,-3.79,2.84,1.47);
       // Side windows are close to the camera on the approach to B-Side.
@@ -239,23 +297,25 @@ export function makeVenue(kind) {
     }
     roof(0,height,-4.74,11.4,7.92);
     lampsAlong(-4.9,4.9,3.45,-1.19,19);
+    box(0,.097,-.82,2.82,.194,.75,oak);
     if (inn) {
       box(0,3.51,-2.59,10.4,0.22,2.87,dark);
       rail(-4.84,4.84,-1.36,3.61);
       for (let i=-2;i<=2;i++) windowPane(i*1.94,4.99,-3.79,1.41,1.93);
       sign(0,3.63,-1.05,4.2);
-      box(0,0.1,-0.82,3,0.2,0.75,oak);
+
       plant(-2.04,0,-0.69,0.7);
       plant(2.04,0,-0.69,0.7);
     } else {
       sign(0,3.72,-0.64,3.62);
-      coffeeTable(1.65,-0.75,0,true);
-      coffeeTable(2.62,-2.72,0.37,false);
+      // The work furniture is supplied by the rig at this position.
+      for(const x of [-4.56,-2.37,.05,2.35,4.56]){
+        rod([x,3.46,-2.21],[x,2.96,-2.21],.02,ink);
+        cyl(x,2.87,-2.21,.31,.21,brass,metal,pot);
+        bright.add(sphere,vec(x,2.737,-2.21),vec(.174,.21,.174),0xffcc73,rot());
+      }
       box(-3.58,0.74,-2.48,0.59,0.72,0.47,ink);
       rod([-3.58,0.75,-2.29],[-3.58,0.75,-2.22],0.31,0x354247);
-      cyl(-2.71,0.425,-1.93,0.4,0.1,ink,metal);
-      cyl(-2.71,1.095,-1.93,0.035,1.46,brass,metal);
-      rod([-2.71,1.84,-1.93],[-2.71,1.75,-1.65],0.078,ink,metal);
       for (const [x,z] of [[-3.4,-0.76],[-3.94,-0.57]]) plant(x,0,z,0.82);
     }
   }
@@ -286,7 +346,8 @@ export function makeVenue(kind) {
     }
     lampsAlong(-3.34,3.34,2.63,-1.74,14);
     sign(0,3.37,-1.67,3.28);
-    coffeeTable(1.65,-0.75,0,true);
+    box(1.87,1.92,-3.167,1.86,1.02,.08,brass);
+    box(1.87,1.92,-3.12,1.74,.93,.03,cream);
     coffeeTable(-1.65,-0.75,0,false);
   }
 
@@ -328,6 +389,7 @@ export function makeVenue(kind) {
   if (kind==='view') {
     for (let i=0;i<28;i++) box(0,0.34,-1.32-i*0.252,10.35,0.12,0.245,i%2?teak:oak);
     for (const x of [-4.8,-2.4,0,2.4,4.8]) box(x,0.14,-4.76,0.22,0.28,7.04,dark);
+    box(0,.098,-.83,3.35,.195,.84,teak);
     rail(-5.08,5.08,-8.11,0.40);
     for (const s of [-1,1]) {
       for (let i=0;i<7;i++) cyl(s*5,0.98,-1.5-i*1.08,0.135,1.18,teak);
@@ -347,6 +409,18 @@ export function makeVenue(kind) {
     plant(-5.34,0,-1.06,1.61);
   }
 
+  if(kind!=='view'){
+    // Slim double-sided sign perpendicular to the road-facing facade.
+    for(const side of [-1,1]){
+      const signGroup=new THREE.Group();
+      signGroup.position.set(4.94*side,2.57,-1.67);
+      signGroup.rotation.y=side*Math.PI*.5;
+      group.add(signGroup);
+      letterboard(signGroup,kind,0,0,.053,2.16,.54);
+      box(4.94*side,2.57,-1.67,.098,.62,2.24,dark);
+      rod([4.94*side,2.2,-2.51],[4.94*side,0,-2.51],.094,teak);
+    }
+  }
   for (const layer of [solid,bright,metal]) layer.finish(group);
   return group;
 }
