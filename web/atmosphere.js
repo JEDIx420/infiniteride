@@ -32,20 +32,20 @@ void main(){
   vec3 d=normalize(v);
   float y=clamp(d.y,0.,1.);
   float s=max(0.,dot(d,sunDir)), low=1.-smoothstep(.1,.68,alt);
-  vec2 p=d.xz/(y+.11)*.012+vec2(.00012*clock,.021);
+  vec2 p=d.xz/(y+.11)*.016+vec2(.00012*clock,.021);
   float cloud=fbm(p);
-  float thickness=smoothstep(.49-.13*rain,.78,cloud);
-  float flame=pow(s,9.)*low;
-  vec3 horizon=mix(vec3(.94,1.06,1.11),vec3(1.6,.71,.36),low*.72);
-  vec3 zenith=mix(vec3(.078,.24,.46),vec3(.115,.235,.34),low);
-  vec3 col=mix(horizon,zenith,pow(y,.46));
-  col+=vec3(1.5,.58,.16)*flame;
+  float thickness=smoothstep(.48-.135*rain,.71,cloud);
+  float flame=pow(s,8.)*low;
+  vec3 horizon=mix(vec3(.83,1.02,1.14),vec3(2.05,.94,.36),low*.92);
+  vec3 zenith=mix(vec3(.043,.21,.46),vec3(.066,.236,.385),low);
+  vec3 col=mix(horizon,zenith,pow(y,.33));
+  col+=vec3(1.65,.63,.145)*flame;
   vec3 vapor=mix(vec3(1.,1.,.99),vec3(1.25,.83,.58),low);
-  vapor*=1.52-.98*thickness;
+  vapor*=1.68-1.32*thickness;
   vapor+=vec3(3.,1.94,1.05)*pow(s,12.)*(1.-thickness);
   col=mix(col,vapor,thickness*smoothstep(0.,.15,y));
-  col=mix(col,vec3(.29,.39,.46)*(1.6-.68*thickness),rain*.92);
-  col+=vec3(1.,.68,.33)*(1.-.96*rain)*(.6*pow(s,28.)+3.8*pow(s,380.)+16.*smoothstep(.99972,.99987,s));
+  col=mix(col,vec3(.21,.30,.38)*(1.6-.68*thickness),rain*.92);
+  col+=vec3(1.,.68,.33)*(1.-.96*rain)*(.6*pow(s,28.)+vec3(3.8,2.72,1.04)*pow(s,380.)+16.*smoothstep(.99972,.99987,s));
   vec3 night=mix(vec3(.035,.057,.11),vec3(.002,.005,.021),pow(y,.39));
   float stars=texture2D(noiseField,d.xz*2.17/(y+.35)).r;
   night+=vec3(.95,.92,.82)*smoothstep(.967,1.,stars)*smoothstep(.05,.34,y)*(1.-rain);
@@ -126,34 +126,34 @@ export function atmosphere(scene,renderer){
     vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader:shader
   }))
-  const sun=new T.DirectionalLight(0xffe7c2),fill=new T.HemisphereLight(0xd6eaff,0xc7aa8a)
+  const sun=new T.DirectionalLight(0xffe7c2),fill=new T.HemisphereLight(0xd4edff,0xd0a779)
   const lamp=new T.SpotLight(0xfff0d2,0,65,.42,.59,1.26)
   const inside=new T.PointLight(0xffb15a,0,9,1.82)
   sun.castShadow=true
   Object.assign(sun.shadow.camera,{left:-13,right:13,top:13,bottom:-13,near:1,far:95})
-  sun.shadow.mapSize.set(1536,1536);sun.shadow.bias=-.00019;sun.shadow.normalBias=.011
+  sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.00019;sun.shadow.normalBias=.011
   renderer.shadowMap.type=T.PCFSoftShadowMap
   const rain=shower()
-  scene.fog=new T.Fog(0xecdabe,17,488)
+  scene.fog=new T.FogExp2(0xecdabe,.0045)
   scene.environment=reflectedLight()
   scene.add(sky,sun,sun.target,fill,lamp,lamp.target,inside,rain)
   const horizon=scene.getObjectByName('Distant ridges')
-  const night=new T.Color(0x243655),haze=new T.Color(),amber=new T.Color(0xffcca0),blue=new T.Color(0xb6cbd4),fog=new T.Color(0x91a6ad)
+  const night=new T.Color(0x243655),haze=new T.Color(),amber=new T.Color(0xffbd85),blue=new T.Color(0x88b2ce),fog=new T.Color(0x91a6ad)
   return (state,camera,user,t,x,h,z,yaw,venue)=>{
     const a=(user.hour-6)*Math.PI/12,alt=Math.sin(a),day=smooth(alt,-.18,.25),warm=1-smooth(alt,.08,.68)
-    const sd=uniforms.sunDir.value.set(.64*Math.cos(a),Math.max(.06,alt)*.87,-.78).normalize()
+    const sd=uniforms.sunDir.value.set(.57*Math.cos(a),Math.max(.06,alt)*(.56+.48*alt),-.85).normalize()
     uniforms.alt.value=alt;uniforms.day.value=day;uniforms.clock.value=t
     uniforms.rain.value=state.rain;uniforms.mist.value=state.mist
     sky.position.copy(camera.position)
     rain.userData.tick(camera,t,state.rain,!!venue)
     sun.target.position.set(x,h,z);sun.position.copy(sun.target.position).addScaledVector(sd,47)
     sun.color.set(0xfff6de).lerp(amber,warm)
-    sun.intensity=day*(3.35+warm*.8)*(1-state.rain*.86)
-    fill.intensity=.24+day*(1.38-state.rain*.21)
-    scene.environmentIntensity=.12+day*(.81-state.rain*.26)
-    haze.copy(blue).lerp(amber,warm*.58).lerp(fog,state.rain)
+    sun.intensity=day*(3.6+warm*1.35)*(1-state.rain*.86)
+    fill.intensity=.26+day*(1.57-state.rain*.21)
+    scene.environmentIntensity=.14+day*(.93-state.rain*.26)
+    haze.copy(blue).lerp(amber,warm*.34).lerp(fog,state.rain)
     scene.fog.color.copy(night).lerp(haze,day)
-    scene.fog.far=550-state.mist*295
+    scene.fog.density=.0038+state.mist*.0052
     if(horizon)horizon.material.color.setRGB(.045+.96*day,.06+.91*day,.105+.83*day)
     lamp.intensity=state.walking?0:380*(1-day)+state.rain*60
     lamp.position.set(x-Math.sin(yaw)*.94,h+.91,z-Math.cos(yaw)*.94)

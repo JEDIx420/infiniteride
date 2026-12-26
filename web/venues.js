@@ -463,5 +463,22 @@ export function makeVenue(kind, district='Monsoon hills',title=names[kind]?.[0])
     }
   }
   for (const layer of [solid,boards,bright,metal]) layer.finish(group);
+  // Bake contact and indirect shade once into the shared venue template.
+  // Clearance below the eaves, deck edges and the open front all matter.
+  const cabin=kind==='cafe'||kind==='lodge',stall=kind==='coffee';
+  const floor=stall?.28:cabin?.37:kind==='view'?.4:.2;
+  for(const mesh of group.children){
+    if(!mesh.geometry||![wood,matte,chrome].includes(mesh.material))continue;
+    const {position,normal,color}=mesh.geometry.attributes;
+    for(let i=0;i<position.count;i++){
+      const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+      const base=1-THREE.MathUtils.smoothstep(y,floor-.05,floor+.52);
+      const inner=THREE.MathUtils.smoothstep(-z,1.1,4.1)*(1-THREE.MathUtils.smoothstep(Math.abs(x),4.17,5.42));
+      const under=Math.max(0,-normal.getY(i));
+      const covered=(1-THREE.MathUtils.smoothstep(y,3.12,3.83))*inner;
+      const shade=(1-.39*base)*(1-.28*under)*(1-(cabin||stall?.36:.13)*covered);
+      color.setXYZ(i,color.getX(i)*shade,color.getY(i)*shade,color.getZ(i)*shade);
+    }
+  }
   return group;
 }

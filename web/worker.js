@@ -1,5 +1,16 @@
 import {prepare} from './landscape.js'
-self.onmessage=({data:[revision,...args]})=>{
+import {pack} from './vegetation.js'
+export function packet([revision,...args]){
   const result=prepare(...args)
-  self.postMessage({revision,result},Object.values(result.field).map(a=>a.buffer))
+  const transfer=Object.values(result.field).map(a=>a.buffer)
+  for(const key of Object.keys(result.plants)){
+    if(key==='marker'||key==='chevron')continue
+    result.plants[key]=pack(result.plants[key])
+    transfer.push(result.plants[key].buffer)
+  }
+  return {message:{revision,result},transfer}
+}
+if(typeof self!=='undefined')self.onmessage=({data})=>{
+  const {message,transfer}=packet(data)
+  self.postMessage(message,transfer)
 }

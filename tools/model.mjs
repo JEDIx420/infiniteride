@@ -28,16 +28,18 @@ for(const [name,options] of Object.entries({
   dismount:{walking:true},remount:{},idle:{},ride:{speed:15},tuck:{speed:42},brake:{speed:10,braking:true,frontTravel:.05,rearTravel:-.02},
   left:{speed:16,lean:.55},right:{speed:16,lean:-.55},park:{walking:true},
   walk:{walking:true,stride:2.1},jog:{walking:true,stride:4.4},typing:{walking:true,working:true},
-  picking:{walking:true,playing:true},strumming:{walking:true,playing:true,seated:true}
+  picking:{walking:true,playing:true},strumming:{walking:true,playing:true,seated:true},
+  unpack:{walking:true,playing:true,seated:true},pack:{walking:true,playing:true,seated:true}
 })){
-  const keys=[]
-  for(let frame=0;frame<25;frame++){
+  const keys=[],change=name==='unpack'||name==='pack',last=change?81:24
+  for(let frame=0;frame<=last;frame++){
     if(name==='dismount'||name==='remount'){
       const off=name==='dismount'?frame/24:1-frame/24
       const S=(a,b)=>{const x=Math.max(0,Math.min(1,(off-a)/(b-a)));return x*x*(3-2*x)}
       Object.assign(options,{off,step:S(.53,1),side:-.405*S(.08,.56)})
     }
-    pose({...options,time:time+=1/24,pluck:Math.exp(-frame%6)})
+    if(change)options.unpack=name==='unpack'?frame/last:1-frame/last
+    pose({...options,time:time+=1/24,pluck:change?0:Math.exp(-frame%6),frets:[3,2,0,0,0,3]})
     rider.position.x=options.off==null?0:options.side+(-1.48-options.side)*options.step
     keys.push(objects.map(o=>o.isMesh?null:transform(o)))
   }

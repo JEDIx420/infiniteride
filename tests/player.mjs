@@ -105,3 +105,68 @@ test('both mounting sides clear the saddle with a planted boot and finite socket
     }
   }
 })
+
+test('unpacking and packing follow one continuous path with a hinged fitted case',()=>{
+  const {bike,rider,pose}=createTourer()
+  const part=name=>rider.getObjectByName(name)
+  const parts=['Full face helmet','Guitar case','Acoustic guitar','Left glove','Right glove',
+    'Fretting hand','Picking hand','Left forearm','Right forearm','Left boot','Right boot'].map(part)
+  const [helmet,bag,guitar]=parts,hinge=part('Case hinge')
+  const low=obj=>new THREE.Box3().setFromObject(obj,true).min.y
+  for(const seated of [false,true]){
+    pose({walking:true})
+    const walking=parts.map(obj=>obj.position.clone())
+    const frames=[]
+    for(const reverse of [false,true]){
+      let prev
+      for(let frame=0;frame<=204;frame++){
+        const i=reverse?204-frame:frame,unpack=i/204
+        pose({walking:true,playing:true,seated,unpack,frets:[3,2,0,0,0,3],time:0})
+        rider.updateMatrixWorld()
+        assert.ok(helmet.visible&&bag.visible&&!bike.getObjectByName('Helmet on seat').visible)
+        assert.equal(guitar.visible,unpack>.5)
+        assert.equal(part('Table').visible,false)
+        const points=parts.map(obj=>obj.position.clone())
+        for(const [j,p] of points.entries()){
+          if(prev)assert.ok(p.distanceTo(prev[j])<.11,parts[j].name+' jumped at '+i)
+          if(reverse)assert.ok(p.distanceTo(frames[i][j])<1e-7)
+        }
+        if(!reverse)frames.push(points)
+        prev=points
+        if(i===0)for(const j of [0,1,3,4,9,10])assert.ok(points[j].distanceTo(walking[j])<.001)
+        if(i===27)assert.ok(helmet.position.y>1.83)
+        if(i===80)assert.ok(Math.abs(low(helmet))<.004&&part('Fretting hand').visible)
+        if(i===104){
+          assert.equal(hinge.rotation.y,0)
+          assert.ok(bag.position.distanceTo(guitar.position)<.025)
+        }
+        if(i===130)assert.ok(hinge.rotation.y>2.4)
+        if(i===150)assert.ok(guitar.position.y>bag.position.y+.17)
+        if(i>115)assert.ok(low(bag)>-.002)
+        if(i===204){
+          assert.equal(hinge.rotation.y,0)
+          assert.ok(low(bag)<.008&&low(helmet)<.004)
+          assert.ok(Math.abs(guitar.position.y-(seated?.754:1.071))<.002)
+        }
+      }
+    }
+  }
+})
+
+test('playing responds separately to fret choice, pick direction and string',()=>{
+  const {pose,rider}=createTourer()
+  const left=rider.getObjectByName('Fretting hand'),right=rider.getObjectByName('Picking hand')
+  const start={walking:true,playing:true,pluck:1,pluckString:0,pluckDirection:1,frets:[3,2,0,0,0,3]}
+  pose(start)
+  const pick=right.position.clone(),grip=left.position.clone()
+  const digit=left.getObjectByName('Finger 1').quaternion.clone()
+  pose({...start,pluckString:5})
+  assert.ok(right.position.distanceTo(pick)>.04)
+  const high=right.position.clone()
+  pose({...start,pluckString:5,pluckDirection:-1})
+  assert.ok(right.position.distanceTo(high)>.06)
+  assert.ok(left.position.distanceTo(grip)<1e-7)
+  pose({...start,frets:[0,0,7,8,0,0]})
+  assert.ok(left.position.distanceTo(grip)>.11)
+  assert.ok(left.getObjectByName('Finger 1').quaternion.angleTo(digit)>.05)
+})

@@ -4,8 +4,74 @@ import assert from 'node:assert/strict';
 import * as THREE from '../web/vendor/three.module.js';
 import {createLandscape, prepare, createRoads} from '../web/landscape.js';
 import {MAX_SPEED} from '../web/dynamics.js';
+import {packet} from '../web/worker.js'
+import {pack} from '../web/vegetation.js'
 
 const seed=247;
+
+test('worker transfers deterministic local plant and terrain buffers',()=>{
+  for(const [i,j] of [[0,0],[-1,-3],[145833,-145834]]){
+    const {message,transfer}=packet([42,seed,2,i,j])
+    const {revision,result}=structuredClone(message,{transfer})
+    assert.equal(revision,42)
+    assert.ok(transfer.every(buffer=>buffer.byteLength===0))
+    assert.deepEqual([result.plan.seed,result.plan.version,result.plan.i,result.plan.j],[seed,2,i,j])
+    const expected=prepare(seed,2,i,j)
+    assert.deepEqual(result.field,expected.field)
+    for(const [kind,records] of Object.entries(expected.plants)){
+      if(kind==='marker'||kind==='chevron')continue
+      assert.deepEqual(result.plants[kind],pack(records))
+    }
+  }
+})
+
+test('mobile foliage LOD, lane clearance and canopy culling on the first 2 km',()=>{
+  const scene=new THREE.Scene(),land=createLandscape(scene,seed),roads=createRoads(seed)
+  const foliage=(x,z,eco)=>{
+    const ox=Math.round(x/512)*512,oz=Math.round(z/512)*512
+    for(let n=0;n<6;n++)land.update(x,z,ox,oz,{eco})
+    let triangles=0
+    const trees=new Set()
+    scene.traverseVisible(m=>{
+      const state=m.userData.plant
+      if(!state)return
+      triangles+=m.geometry.index.count/3*m.count
+      const a=m.instanceMatrix.array
+      for(let i=0;i<m.count;i++){
+        const tx=m.parent.position.x+ox+a[16*i+12],tz=m.parent.position.z+oz+a[16*i+14]
+        if(state.tree){
+          const id=tx+':'+tz
+          assert.ok(!trees.has(id),'The same trunk was drawn twice')
+          trees.add(id)
+        }
+        if(state.edge)continue
+        assert.ok(land.roadDistance(tx,tz)>4.5,'A plant root entered the road')
+      }
+    })
+    assert.ok(trees.size>10)
+    return triangles
+  }
+  for(let k=0;k<=7;k++){
+    const [x,z]=roads.edge(0,-k,false).points[k?30:44]
+    const detail=foliage(x,z,false),eco=foliage(x,z,true)
+    assert.ok(eco<.85*detail)
+  }
+  land.dispose()
+})
+
+test('the first bend leaves open sight lines and a clean verge around the café',()=>{
+  const {plan,plants}=prepare(seed,2,0,0)
+  const old=createRoads(seed,1).plan(0,0)
+  assert.deepEqual(plan.owned[0].points,old.owned[0].points)
+  assert.deepEqual([plan.place.x,plan.place.z],[old.place.x,old.place.z])
+  assert.ok(plants.tea.length>20)
+  for(const [px,,pz] of plants.tea){
+    const x=px+plan.cx,z=pz+plan.cz
+    if(z< -50||z>9)continue
+    assert.ok(Math.abs(x)>16,'Tea should clear the opening approach')
+  }
+  assert.ok(plants.fern.length>0)
+})
 
 // This walks the generated graph, not timed physics or a WebGL render loop.
 // Northing is a lower bound on route length, even on the straightest possible ride.

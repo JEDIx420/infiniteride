@@ -65,7 +65,7 @@ for n in data['nodes']:
     transform(ob,n['pose'])
     obs.append(ob)
 # Independent transforms for riding, performance and laptop clips.
-scene.frame_start=1;scene.frame_end=25
+scene.frame_start=1;scene.frame_end=max(map(len,data['clips'].values()))
 for name,keys in data['clips'].items():
     for i,ob in enumerate(obs):
         if keys[0][i] is None or all(f[i]==keys[0][i] for f in keys):continue
@@ -105,7 +105,7 @@ for j in range(35):
     t=j/34
     length=.019+.57*t
     fold=math.exp(-((length-.319)/.109)**2)
-    base=.084-.032*t+.008*sin(pi*t)+.004*fold
+    base=.059-.026*t+.003*sin(pi*t)+.003*fold
     for i in range(24):
         a=2*pi*i/24
         radius=base+.0043*fold*cos(166*length+sin(2*a))+.0012*cos(6*a)
