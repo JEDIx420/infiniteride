@@ -12,6 +12,9 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     await page.keyboard.down('w')
     await new Promise(r=>setTimeout(r,1500));await snap('gas')
     await page.keyboard.up('w')
+    await page.keyboard.down('Space')
+    await new Promise(r=>setTimeout(r,460));await snap('brake')
+    await page.keyboard.up('Space')
     return
   }
   if(action==='summits'){

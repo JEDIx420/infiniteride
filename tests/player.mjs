@@ -201,6 +201,22 @@ test('alternate bike keeps the contact frame, loaded rack, plate and stowed helm
   assert.ok(stock.every(m=>m.visible))
 })
 
+test('the steering head anchors the grips as the front suspension compresses',()=>{
+  const {mounts,sockets,pose,setMotorcycle}=createTourer()
+  setMotorcycle(()=>{})
+  const v=new THREE.Vector3()
+  for(const steer of [-1,0,1])for(const frontTravel of [-.035,0,.065]){
+    pose({steer,frontTravel})
+    const {fork}=mounts
+    v.copy(sockets.leftGrip.position).lerp(sockets.rightGrip.position,.5).applyQuaternion(fork.quaternion).add(fork.position)
+    assert.ok(Math.abs(v.y-.937)<1e-6)
+    assert.ok(Math.abs(v.x-.041*Math.sin(steer*.53))<1e-6)
+    // The wheel centre also compensates for the change of pitch at contact.
+    assert.ok(Math.abs(fork.position.y-.293-frontTravel)<.0004)
+    assert.ok(Math.abs(sockets.leftGrip.position.distanceTo(sockets.rightGrip.position)-.604)<1e-6)
+  }
+})
+
 test('face and panel maps have finite UV coordinates before loading either GLB',()=>{
   const {rider,mounts}=createTourer()
   const expected=new Set(['Portrait','Ballistic twill','Waxed canvas','Grained leather'])
