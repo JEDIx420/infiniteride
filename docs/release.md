@@ -1,4 +1,32 @@
-# Infinite Ride | Single-player review
+# Infinite Ride | Mobile release
+
+[Install the game](https://jedix420.github.io/infiniteride/) · [Changes and research](mobile-plan.md) · [Touch controls](../README.md)
+
+The installed game targets mobile landscape only. The desktop page and mobile browser tabs provide installation and save export. A mobile browser may keep its own storage partition. On a device that cannot lock rotation, the app pauses and hides the scene when turned upright.
+
+The installation page uses a real game frame from the poster exercise. The [texture register](assets.md) identifies two CC0 scans. To rebuild the original icons and installer QR, run `npm install --prefix build/icon --no-audit --no-fund qrcode@1.5.4 sharp@0.34.5` then `node tools/icons.mjs`.
+
+## Verify the mobile build
+
+Use Node 22+, Chrome and Puppeteer Core. Set CHROME and PUPPETEER_PATH if needed. Use a fresh Chrome profile for browser installation checks. Change the cache identifier in sw.js for each public application update. A waiting worker activates after clients of the previous release have closed.
+
+```sh
+node tools/mobile.mjs
+node tools/review.mjs small . controls 568x320
+node tools/review.mjs activity . activities 844x390
+node tools/review.mjs ride . day 844x390
+node tools/review.mjs scenery . regions 1024x540
+node tools/review.mjs install-art . poster 1600x900
+node tools/mobile.mjs https://jedix420.github.io/infiniteride/
+```
+
+The mobile harness sends Chrome touch events, sets a mobile viewport and emulates standalone mode. It checks the manifest, asset sizes, install diagnostics, service worker reload while offline, left and right lean, brake, cruise, rotation, focus, map, instrument and remount. It never sets a production query flag. Real handset installation, prolonged thermal performance, Safari audio and speaker latency remain hardware checks.
+
+---
+
+# Archive of the earlier desktop and touch release
+
+The measurements, images, controls, commands and remaining work below refer to the earlier release at 2a4ffbb. Its portrait and desktop play modes have been retired.
 
 This branch contains a playable static game. The full art and hardware release gates are still open. The reference images are illustrations. All gameplay captures below come from headless Chrome rendering the actual scene, with seed 247 and standard graphics on the Apple M4 unless specified. The QA server exposes state only to local fixture runs. The packaged client contains no test hook.
 

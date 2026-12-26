@@ -1,5 +1,5 @@
 import { setup } from './scene.js'
-import { createBike, stepBike, STEP } from './dynamics.js'
+import { createBike, stepBike, steeringInput, STEP } from './dynamics.js'
 import { openStorage, reconcile, frameKey, profile, save, Discoveries, sell, work, remember, settle, advance, tripKey, mapKey, checked, trips, newTrip } from './journal.js'
 import { archive,restore } from './archive.js'
 import { weather } from './atmosphere.js'
@@ -7,17 +7,17 @@ import {entry,fieldNotes} from './roadbook.js'
 import { names,greeting,local } from './places.js'
 import { Soundscape } from './audio.js'
 import { guitar } from './instrument.js'
-import { chart } from './map.js'
+import { chart,preview } from './map.js'
 
 const $=id=>document.getElementById(id),hide=(id,flag=true)=>$(id).hidden=flag
 const km=n=>n<1?Math.round(n*1000)+' m':n.toFixed(1)+' km', money=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:2})
 const dist=(a,c)=>Math.hypot(a.x-c.x,a.z-c.z),clamp=(n,l,h)=>Math.max(l,Math.min(h,n))
 const stamp=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
 const clock=h=>[Math.floor(h),Math.floor(h*60)%60].map(n=>String(n).padStart(2,'0')).join(':')
-const scene=$('scene'),keys=new Set(),held=new Map(),audio=new Soundscape(),tempPhotos=new Map()
+const scene=$('scene'),keys=new Set(),held=new Map(),presses=new Set(),audio=new Soundscape(),tempPhotos=new Map()
 let app,near,alertTime,lossShown=false,last=performance.now(),accumulator=0,time=0,hintsUntil=0,dragging=null
 let savedUrl='',capture=false,activityId='',wageStart=0,lastWork=0,finishAt=0,leaving=false,lost=false
-let active=true,lastSave=0,lastHud=0,sequence=0,recording=false,trace=[]
+let active=!document.hidden&&!$('game').hidden,lastSave=0,lastHud=0,sequence=0,recording=false,trace=[]
 function notify(message){
   clearTimeout(alertTime)
   $('toast').textContent=message;$('toast').classList.add('on')
@@ -29,6 +29,7 @@ function storageError(){
 }
 const access=openStorage(storageError)
 const user=await reconcile(profile(notify),access)
+user.assist=user.assist!==false
 if(!user.revision&&matchMedia('(prefers-reduced-motion: reduce)').matches)user.reduced=true
 for(const r of Object.values(user.receipts))if(r.type==='work')r.closed=true
 const b=Object.assign(createBike(),{x:user.x,z:user.z,yaw:user.yaw,surfaceId:user.surfaceId,height:user.height})
@@ -58,12 +59,12 @@ function persist(){
   })
 }
 function resetInput(){
-  keys.clear();held.clear();dragging=null;accumulator=0
+  keys.clear();held.clear();presses.clear();dragging=null;accumulator=0;centerSteering()
   for(const button of document.querySelectorAll('.held'))button.classList.remove('held')
-  s.stride=0;s.braking=false
+  s.stride=0;s.braking=false;s.cruise=0
 }
 function mode(next){
-  s.change=null
+  s.change=null;s.playNext=null
   if(savedUrl){URL.revokeObjectURL(savedUrl);savedUrl=''}
   if(s.mode==='guitar')instrument.stop?.()
   resetInput();s.mode=next;document.body.dataset.mode=next
@@ -73,7 +74,7 @@ function mode(next){
   const roam=next==='roam'
   hide('intro',next!=='intro');hide('dash',!roam||s.walking);hide('foot',!roam||!s.walking)
   for(const id of ['tools','move','actions','prompt'])hide(id,!roam)
-  hide('finder',next!=='camera');hide('guitar',next!=='guitar');hide('warning')
+  hide('finder',next!=='camera');hide('guitar');hide('unpacking',next!=='guitar');hide('warning')
   hide('session',!['work','break'].includes(next))
   hide('overlay',roam||['camera','guitar','intro','work','break'].includes(next))
   document.activeElement?.blur()
@@ -94,6 +95,14 @@ function bill(now){
 }
 function back(){
   if(leaving||s.mode==='intro')return
+  if(s.mode==='guitar'){
+    if(!s.packing){
+      instrument.stop();s.packing=true;s.attack=null;s.pluck=0
+      hide('guitar');hide('unpacking',false)
+      s.orbit=0;s.tilt=0
+    }
+    return
+  }
   if(s.mode==='work'){
     bill(performance.now())
     if(user.receipts[activityId])user.receipts[activityId].closed=true
@@ -109,15 +118,32 @@ function pause(){
   persist()
   panel('pause',money(user.cash)+'  ·  '+km(user.km),'Take a break',`
     <div class="row"><span>Fuel  ${Math.ceil(user.fuel)}%</span><span>${user.shots.length} photos · ${user.gigs} sets</span></div>
-    <p>WASD or arrows to move. Space brakes. Hold S to back up. E parks or mounts. Drag to look around.</p>
-    <p>Walk up to a stop and press F. Try C for camera, G for guitar or M for your map.</p>
+    <p>Hold Gas to accelerate. Slide the steering pad to lean, then release to straighten. Tap Cruise to hold your current speed. Brake cancels it. Stop and tap Park to get off.</p>
+    <p>Drag the view to look around. Tap the map for explored roads. On foot, try the camera or guitar and walk up to a café.</p>
     <button class="primary" id="resume">Resume</button>
+    ${s.walking?'':'<button id="road">Return to the nearest road</button>'}
     <button id="photos">Photo journal</button>
     <button id="notes">People &amp; places</button>
     <button id="settings">Controls, sound &amp; graphics</button>
     <button id="trips">Saved journeys</button>
     ${s.walking?'<button id="recover">Return to the motorcycle</button>':''}`)
   $('resume').onclick=back
+  if($('road'))$('road').onclick=()=>{
+    // Resolve the nearest unblocked asphalt centre line in absolute metres,
+    // keeping the direction of travel. Recovery never earns distance or fuel.
+    let target,nearest=Infinity
+    for(const path of app.land.nearbyPaths())for(let j=1;j<path.length;j++){
+      const [x,z]=path[j],[px,pz]=path[j-1],d=Math.hypot(x-b.x,z-b.z)
+      if(d>=nearest||app.blocked(x,z,.86,true))continue
+      const heading=Math.atan2(px-x,pz-z)
+      const yaw=Math.cos(b.yaw-heading)<0?heading+Math.PI:heading
+      nearest=d;target={x,z,yaw}
+    }
+    if(!target)return notify('No clear road nearby')
+    Object.assign(b,createBike(),target,{height:undefined,surfaceId:undefined,frontHeight:undefined,rearHeight:undefined,frontSurfaceId:undefined,rearSurfaceId:undefined})
+    Object.assign(prevB,b)
+    app.refresh(b,s,time);back()
+  }
   $('settings').onclick=settings
   $('trips').onclick=journeys
   $('photos').onclick=()=>album()
@@ -140,7 +166,7 @@ function settings(){
     toggle('muted','Mute all sound')+range('volume','Volume',0,1)+
     select('quality','Graphics',{auto:'Adaptive',high:'High',eco:'Battery saver'})+
     toggle('reduced','Reduce motion')+toggle('leftHand','Swap hand controls')+
-    range('steering','Steering sensitivity',.4,1.5)+range('roll','Camera roll',0,.55)+
+    toggle('assist','Corner speed assist')+range('steering','Steering sensitivity',.4,1.5)+range('roll','Camera roll',0,.55)+
     select('shoulder','Walking camera',{'1':'Right','-1':'Left'})+
     select('clockRate','Minutes per hour',{90:'1½',180:'3',360:'6',3600:'Real time'}).replace('value="'+user.clock+'"','value="'+user.clock+'" selected')+
     select('weather','Weather',{auto:'Local weather',clear:'Clear',mist:'Hill mist',rain:'Monsoon'})+
@@ -242,7 +268,7 @@ function mount(){
   Object.assign(prevW,w);Object.assign(prevB,b)
   const x=(w.x-b.x)*Math.cos(b.yaw)-(w.z-b.z)*Math.sin(b.yaw)
   s.bootSide=Math.sign(x)||-1
-  s.change=!user.reduced&&Math.abs(x)>.55?time:null
+  s.change=!user.reduced&&Math.abs(x)>.55?time:null;hud()
 }
 function meter(){
   $('meter').textContent=Math.round(12/Math.tan(s.zoom*Math.PI/360))+' mm · '+(s.ev>0?'+':'')+s.ev.toFixed(1)+' EV'
@@ -267,7 +293,7 @@ async function shutter(){
 }
 async function album(place=null,index=user.shots.length-1,review=false) {
   const shot=user.shots[index]
-  if(!shot)return panel('album','Photo journal','No photographs yet','<p>Walk off the road and press C to frame a shot.</p>')
+  if(!shot)return panel('album','Photo journal','No photographs yet','<p>Park and tap the camera to frame a shot.</p>')
   panel('album','Photo '+(index+1)+' of '+user.shots.length,km(shot.km),`
     <img id="print" alt="Your photograph"><a id="download" download="ride-${index+1}.jpg">Save image</a>
     ${review?'<button class="primary" id="again">Keep and take another</button>':
@@ -299,10 +325,31 @@ const instrument=guitar(audio,(notes,attack)=>{
 })
 function perform(stage=null){
   if(!s.walking)return notify('Park first to unpack your guitar')
-  mode('guitar');s.stage=stage;instrument.reset();s.attack=null;activityId='set:'+stamp()
+  if(s.change!=null){s.playNext=stage||true;return}
+  s.oldView={orbit:Math.atan2(Math.sin(s.orbit),Math.cos(s.orbit)),tilt:s.tilt}
+  mode('guitar');s.stage=stage;s.unpack=0;s.packing=false;s.attack=null;s.pluck=0;activityId='set:'+stamp()
+  $('phase').textContent='Removing helmet'
+  if(stage&&!user.reduced)$('game').animate([{opacity:0},{opacity:1}],{duration:480})
   $('gig').textContent=stage?'Live at '+names(stage):'Acoustic · Free play'
-  audio.effect?.('zip')
 }
+const cues=[[.09,'buckle'],[.29,'strap'],[.54,'zip'],[.72,'case']]
+function chordTransition(dt){
+  const previous=s.unpack
+  s.unpack=clamp(previous+dt*(s.packing?-1/2.55:1/3.4)*(user.reduced?4:1),0,1)
+  if(dt<.2)for(const [at,cue] of cues){
+    if((previous<at)!==(s.unpack<at))audio.effect?.(cue)
+  }
+  if(s.packing&&s.unpack<=0){
+    if(s.stage&&!user.reduced)$('game').animate([{opacity:0},{opacity:1}],{duration:380})
+    mode('roam');Object.assign(s,s.oldView);persist();return
+  }
+  if(!s.packing&&s.unpack===1){
+    if(previous<1){instrument.reset();hide('unpacking');hide('guitar',false)}
+    return
+  }
+  $('phase').textContent=s.packing?'Packing up':s.unpack<.28?'Removing helmet':s.unpack<.54?'Unslinging the case':s.unpack<.65?'Opening the case':'Taking out the guitar'
+}
+$('skip').onclick=()=>chordTransition(4)
 function interact(){
   if(!near||!s.walking||dist(near,w)>=9)return notify('Walk up to the entrance')
   const place=near,kind=place.kind,cafe=kind==='cafe'||kind==='coffee'
@@ -346,32 +393,42 @@ function completeBreak(){
 function hud(){
   const p=here()
   near=app.land.stops().find(v=>dist(p,v)<19)
-  const walking=s.walking,atDoor=walking&&near&&dist(p,near)<9
+  const walking=s.walking,atDoor=walking&&near&&dist(p,near)<9 && s.change==null
   s.shelter=atDoor&&local(near,w.x,w.z)[1]<-1.3?1:0
   $('region').textContent=near?names(near):(s.region||'Western Ghats')
   $('clock').textContent=clock(user.hour)+'  ·  '+km(user.km)
   $('speed').textContent=Math.round(Math.abs(b.speed)*3.6)
+  preview($('mini'),p,b,walking,app.land,log,app.visible)
+  $('bank').style.transform='rotate('+(-b.lean)+'rad)'
   $('gear').textContent=b.speed<0?'R':b.gear
   $('revs').style.strokeDasharray=(Math.min(b.rpm/10500,1)*71)+' 100'
   $('foot').textContent='Bike  ·  '+Math.round(dist(w,b))+' m'
   $('mount').textContent=walking?'Ride':'Park'
-  $('go').textContent=walking?'Walk':'Ride';$('brake').textContent=walking?'Back':'Brake'
+  $('go').textContent=walking?'Walk':'Gas';$('brake').textContent=walking?'Back':'Brake'
   $('brake').dataset.key=walking?'KeyS':'Space'
   hide('reverse',walking||b.speed>.08)
-  hide('mount',walking?dist(w,b)>3:Math.abs(b.speed)>.45)
+  hide('mount',s.change!=null||(walking?dist(w,b)>3:Math.abs(b.speed)>.45))
+  hide('cruise',walking||b.speed<5.55||!b.asphalt)
+  $('cruise').textContent=s.cruise?'Hold '+Math.round(s.cruise*3.6):'Cruise'
+  $('cruise').setAttribute('aria-pressed',!!s.cruise)
   hide('warning',walking||user.fuel>=12)
   hide('visit',!atDoor)
   hide('music',!walking);hide('photo',!walking)
   document.body.classList.toggle('cruising',!walking&&time>hintsUntil&&b.speed>2)
   if(atDoor)$('visit').textContent='Visit '+names(near)+'  ↗'
-  $('prompt').textContent=atDoor?'F   Visit '+names(near):time>hintsUntil?'':walking?'WASD   Walk     ·     C   Camera     ·     G   Guitar':'WASD   Ride     ·     Space   Brake     ·     E   Park'
+  $('prompt').textContent=atDoor||time>hintsUntil||s.change!=null||b.speed>2?'':walking?'Drag to look around':'Slide to steer  ·  Hold Gas to ride'
 }
 function begin(){
-  if(!app||lost)return
+  if(!active||!app||lost)return
   audio.start(user.muted)
   mode('roam');log.observe(here().x,here().z)
 }
 $('start').onclick=begin
+$('cruise').onclick=()=>{
+  if(!active||s.walking||s.mode!=='roam'||b.speed<5.55||s.braking||!b.asphalt)return
+  s.cruise=s.cruise?0:b.speed
+  hud()
+}
 $('finish').onclick=$('close').onclick=$('putaway').onclick=$('pack').onclick=back
 $('map').onclick=map;$('music').onclick=()=>perform();$('photo').onclick=camera
 $('pause').onclick=pause;$('mount').onclick=mount;$('visit').onclick=interact
@@ -385,7 +442,7 @@ $('darker').onclick=()=>ev(-.5)
 $('overlay').onclick=e=>{if(e.target===$('overlay'))back()}
 addEventListener('keydown',e=>{
   const code=e.code
-  if(e.metaKey||e.altKey||e.ctrlKey||!app)return
+  if(!active||e.metaKey||e.altKey||e.ctrlKey||!app)return
   if(code==='Escape'){
     if(!e.repeat){if(s.mode==='roam')pause();else back()}
     return
@@ -419,6 +476,27 @@ addEventListener('keydown',e=>{
   if(action)action();else keys.add(code)
 })
 addEventListener('keyup',e=>keys.delete(e.code))
+const rail=$('steer')
+let finger=null,stick=0
+function moveSteering(raw){
+  stick=clamp(raw,-1,1)
+  rail.style.setProperty('--slide',(-stick*34)+'%')
+  rail.setAttribute('aria-valuenow',Math.round(-stick*100))
+}
+function centerSteering(){
+  finger=null;rail.classList.remove('held');moveSteering(0)
+}
+function steer(e){
+  if(e.pointerId!==finger)return
+  const r=rail.getBoundingClientRect()
+  moveSteering((r.left+r.width*.5-e.clientX)/(r.width*.34))
+}
+rail.onpointerdown=e=>{
+  if(finger!=null||!active||s.mode!=='roam')return
+  finger=e.pointerId;rail.setPointerCapture(finger);rail.classList.add('held');steer(e)
+}
+rail.onpointermove=steer
+rail.onpointercancel=rail.onpointerup=rail.onlostpointercapture=e=>{if(e.pointerId===finger)centerSteering()}
 const pads=[...document.querySelectorAll('[data-key]')]
 function highlightPads(){
   const pressed=new Set(held.values())
@@ -426,23 +504,27 @@ function highlightPads(){
 }
 for(const el of pads){
   el.onpointerdown=e=>{
-    el.setPointerCapture(e.pointerId);held.set(e.pointerId,el.dataset.key);highlightPads()
+    if(!active||s.mode!=='roam')return
+    el.setPointerCapture(e.pointerId);presses.add(e.pointerId);held.set(e.pointerId,el.dataset.key);highlightPads()
   }
   el.onpointermove=e=>{
-    if(!el.hasPointerCapture(e.pointerId)||s.mode!=='roam')return
-    const hit=document.elementFromPoint(e.clientX,e.clientY)
-    if(hit===el||(el.parentElement.classList.contains('steer')&&el.parentElement===hit?.parentElement&&hit.dataset.key)){
+    if(!active||!presses.has(e.pointerId)||!el.hasPointerCapture(e.pointerId)||s.mode!=='roam')return
+    const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-key]')
+    const r=el.getBoundingClientRect()
+    if(hit&&hit.parentElement===el.parentElement){
       held.set(e.pointerId,hit.dataset.key)
+    }else if(e.clientX>r.left-18&&e.clientX<r.right+18&&e.clientY>r.top-18&&e.clientY<r.bottom+18){
+      held.set(e.pointerId,el.dataset.key)
     }else held.delete(e.pointerId)
     highlightPads()
   }
   el.onpointerup=el.onpointercancel=el.onlostpointercapture=e=>{
-    held.delete(e.pointerId);highlightPads()
+    presses.delete(e.pointerId);held.delete(e.pointerId);highlightPads()
   }
 }
 
 scene.onpointerdown=e=>{
-  if(!['roam','camera','intro','work','guitar','break'].includes(s.mode))return
+  if(!active||s.mode==='guitar'&&(s.packing||s.unpack<1)||!['roam','camera','intro','work','guitar','break'].includes(s.mode))return
   scene.setPointerCapture(e.pointerId);dragging=[e.clientX,e.clientY,e.pointerId]
 }
 scene.onpointermove=e=>{
@@ -459,14 +541,19 @@ scene.onwheel=e=>{
 
 function suspend(){
   bill(performance.now());active=false;resetInput();persist()
-  if(s.mode==='guitar')back()
+  if(s.mode==='guitar'&&s.unpack===1)instrument.stop()
   audio.ctx?.suspend().catch(()=>{})
 }
 function resume(){
-  if(document.hidden||lost)return
+  if(document.hidden||lost||$('game').hidden)return
+  if(!active&&s.mode==='guitar'&&s.unpack===1&&!s.packing)instrument.resume()
   active=true;last=lastWork=performance.now();accumulator=0
   audio.ctx?.resume().catch(()=>{})
 }
+addEventListener('ridevisibility',()=>{
+  if($('game').hidden){if(active)suspend()}
+  else if(!active)resume()
+})
 addEventListener('blur',suspend)
 addEventListener('focus',resume)
 addEventListener('resize',resetInput)
@@ -480,8 +567,9 @@ function physics(dt){
   if(s.change!=null){
     if(time-s.change<1.22)return
     s.change=null
+    if(s.playNext){const stage=s.playNext;s.playNext=null;perform(stage===true?null:stage);return}
   }
-  const turn=(+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight'))
+  const turn=finger!=null?steeringInput(stick,user.steering):(+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight'))
   const forward=down('KeyW','ArrowUp'),reverse=down('KeyS','ArrowDown')
   if(s.mode==='camera'){
     s.orbit+=turn*dt*1.2;s.tilt=clamp(s.tilt+(+forward-+reverse)*dt,-1.28,1.28)
@@ -502,11 +590,16 @@ function physics(dt){
     Object.assign(prevB,b)
     const {x,z}=b
     s.braking=down('Space')||reverse
-    const controls={turn:turn*user.steering,throttle:+forward,brake:+down('Space'),reverse,land:app.land,wetness:s.wetness}
-    if(recording&&trace.length<216000)trace.push([sequence,controls.turn,controls.throttle,controls.brake,+reverse,s.wetness])
+    if(s.braking||!b.asphalt||b.speed<5.55)s.cruise=0
+    // Cruise only controls longitudinal demand. Steering, grip and turn
+    // assistance still go through the fixed-step model. Gas can override it.
+    const gas=s.cruise&&!forward?clamp(.125+(s.cruise-b.speed)*.52+b.grade*1.4,0,1):+forward
+    const drag=s.cruise&&!forward?clamp((b.speed-s.cruise-.6)*.38,0,.24):0
+    const controls={turn:finger!=null?turn:turn*user.steering,assist:+user.assist,throttle:gas,brake:down('Space')?1:drag,reverse,land:app.land,wetness:s.wetness}
+    if(recording&&trace.length<216000)trace.push([sequence,controls.turn,controls.throttle,controls.brake,+reverse,s.wetness,controls.assist])
     sequence++
     stepBike(b,controls,dt)
-    if(app.blocked(b.x,b.z,.75,true)){b.x=x;b.z=z;b.speed=0}
+    if(app.blocked(b.x,b.z,.75,true)){b.x=x;b.z=z;b.speed=s.cruise=0}
     const delta=Math.hypot(b.x-x,b.z-z)/1000
     user.km+=delta;user.fuel-=delta/3.2
     if(user.fuel<=0){user.fuel=100;notify('Touring pass · Free roadside refill')}
@@ -529,7 +622,7 @@ function frame(now){
     time+=dt
     if(s.mode==='work')bill(now)
     if(s.mode==='break'&&time>=finishAt)completeBreak()
-    if(s.mode==='guitar')advance(user,dt/user.clock)
+    if(s.mode==='guitar'){advance(user,dt/user.clock);chordTransition(dt)}
     s.region=app.land.region?.(here().x,here().z)||'Monsoon hills'
     Object.assign(s,weather(user,s.region))
     accumulator+=dt

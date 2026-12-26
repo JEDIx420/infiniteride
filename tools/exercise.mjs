@@ -6,6 +6,23 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     return {ok:await kit.ready,skin:kit.skin,error:kit.error,clips:kit.clips}
   })
   console.log('model',kit)
+  if(action==='poster'){
+    // Real in-engine frame, captured without overlays, for the install page.
+    const frames=await page.evaluate(async()=>{
+      const {app,s,user}=rideQA
+      const {weather}=await import('./web/atmosphere.js')
+      user.reduced=true
+      const out={}
+      for(const [name,hour,orbit,tilt] of [['dawn',6.96,-.13,-.19],['morning',7.42,-.42,-.21],['sunset',17.66,.02,-.12],['pass',7.3,.43,-.32]]){
+        user.hour=hour;user.weather='clear'
+        app.draw({...s,...weather(user),mode:'intro',orbit,tilt,wetness:.48},1/60,7)
+        out[name]=app.renderer.domElement.toDataURL('image/webp',.92)
+      }
+      return out
+    })
+    for(const [name,data] of Object.entries(frames))await writeFile(dir+'/'+name+'.webp',Buffer.from(data.split(',')[1],'base64'))
+    return
+  }
   if(action==='degraded'){
     assert.equal(kit.ok,false)
     await page.keyboard.down('w')
@@ -151,6 +168,9 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
       const r=el.getBoundingClientRect()
       return [el.dataset.key,{x:r.x+r.width/2,y:r.y+r.height/2}]
     })))
+    const rail=await page.$eval('#steer',el=>el.getBoundingClientRect().toJSON())
+    pads.KeyA={x:rail.x+.14*rail.width,y:rail.y+rail.height*.5}
+    pads.KeyD={x:rail.x+.86*rail.width,y:pads.KeyA.y}
     const touch=(type,...keys)=>input.send('Input.dispatchTouchEvent',{type,touchPoints:keys.map((k,id)=>({...pads[k],id}))})
     await touch('touchStart','KeyA','KeyW');await delay(220)
     await touch('touchMove','KeyD','KeyW');await delay(120)
@@ -159,12 +179,18 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     await touch('touchStart','Space');await delay(1150);await touch('touchEnd')
     assert.equal(await page.evaluate(()=>rideQA.b.speed),0)
     await click('mount')
-    await click('music');await click('picks')
+    await page.waitForFunction(()=>rideQA.s.change==null)
+    await click('music')
+    for(const progress of [.18,.48,.68,.83]){
+      await page.waitForFunction(t=>rideQA.s.unpack>=t,{},progress)
+      await snap('unpack-'+progress)
+    }
+    await click('picks')
     const targets=await page.$$('.string')
     for(const target of targets)await target.tap()
     await snap('notes')
     assert.equal((await state()).gigs,0)
-    await click('pack');await click('pause')
+    await click('pack');await page.waitForSelector('body[data-mode=roam]');await click('pause')
     await click('settings');await click('muted');await click('leftHand');await click('reduced')
     await click('done')
     await page.setViewport({width:844,height:390,hasTouch:true,isMobile:true,deviceScaleFactor:1})
@@ -338,11 +364,11 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
   assert.equal(await page.$('#sell'),null)
   await click('close');await click('visit');await click('gigHere')
   if(action==='day')await page.evaluate(()=>{rideQA.user.hour=18.42})
-  await delay(600);await snap('performance')
+  await page.waitForSelector('#guitar:not([hidden])');await snap('performance')
   for(let i=0;i<4;i++){await click(i%2?'up':'down');await delay(230)}
   const paid=await state()
   assert.equal(paid.gigs,1);assert.ok(Math.abs(paid.cash-work.cash-600)<.001)
-  await click('pack');await click('visit');await click('sip')
+  await click('pack');await page.waitForSelector('body[data-mode=roam]');await click('visit');await click('sip')
   await page.waitForSelector('body[data-mode=roam]')
   await click('map');await snap('map');await click('close')
   const done=await state()

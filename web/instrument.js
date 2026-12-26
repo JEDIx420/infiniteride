@@ -104,6 +104,7 @@ export function guitar(audio,accent) {
   choose(0)
   return {
     reset(){silence();active=true;notes=0},
+    resume(){silence();active=true},
     stop(){active=false;silence()},
     key(code,e={}) {
       if(!active||e.repeat)return

@@ -5,12 +5,12 @@ import {extname,resolve} from 'node:path'
 import {gzipSync} from 'node:zlib'
 
 export function serve(root = '.', port = 8080, review = false) {
-  const mime = {'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.woff2':'font/woff2','.wasm':'application/wasm'}
+  const mime = {'.webmanifest':'application/manifest+json','.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.woff2':'font/woff2','.wasm':'application/wasm'}
   const server = createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost')
     const path = decodeURI(url.pathname).replace(/^\/infiniteride\//,'') || 'index.html'
     try {
-      if (!url.pathname.startsWith('/infiniteride/') || (path !== 'index.html' && !path.startsWith('web/')) || path.includes('..')) throw Error()
+      if (!url.pathname.startsWith('/infiniteride/') || (!['index.html','manifest.webmanifest','sw.js'].includes(path) && !path.startsWith('web/')) || path.includes('..')) throw Error()
       let bytes = await readFile(resolve(root,path))
       if(review&&path==='web/main.js')bytes=Buffer.concat([bytes,Buffer.from('\nwindow.rideQA={s,user,b,w,app,log,persist,mode,hud,physics,here,access,photo};\n')])
       const zip = /gzip/.test(req.headers['accept-encoding']) && /\.(js|css|svg|html|glb)$/.test(path)
