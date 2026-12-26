@@ -1,4 +1,14 @@
-# Infinite Ride | Mobile release
+# Infinite Ride | Browser and mountain release
+
+[Play on desktop or landscape mobile](https://jedix420.github.io/infiniteride/) · [Controls](../README.md) · [Asset credits](../web/CREDITS.md) · [Pass profile and measurements](world.md)
+
+The same build runs in a tab and as an installed app. The visor switches to the rider’s viewpoint, with a working instrument panel and rear camera on the WebGL motorcycle. Adaptive rendering turns off mirror updates when it drops to battery saver. The software path and missing-model fallback keep play available at lower detail.
+
+New journeys include the mountain road. Select **Mountain pass** at the title or pause menu to move to the climb. Old journeys retain their world and start a separate trip when using this shortcut. Browser profiles and devices keep separate saves.
+
+Run `node tools/offline.mjs` after editing any public file. Run `node tools/mobile.mjs` for local desktop, touch, standalone and controller checks. Pass the public URL to repeat against Pages. Run `node tools/review.mjs studio . studio 1152x648`, `node tools/review.mjs mountain . summits 1152x600` or `node tools/review.mjs helmet . cockpit 1152x648` for local in-engine inspection. The deployment uses the root of `gh-pages` and the static file set in [the packaging tool](../tools/package.mjs).
+
+# Archived mobile-only release
 
 [Install the game](https://jedix420.github.io/infiniteride/) · [Changes and research](mobile-plan.md) · [Touch controls](../README.md)
 

@@ -3,9 +3,28 @@ import {writeFile} from 'node:fs/promises'
 export async function exercise({page,snap,action,dir,assert,host,mobile}){
   const kit=await page.evaluate(async()=>{
     const {kit}=rideQA.app
-    return {ok:await kit.ready,skin:kit.skin,error:kit.error,clips:kit.clips}
+    return {ok:await kit.ready,motor:kit.motor,motorError:kit.motorError,skin:kit.skin,error:kit.error,clips:kit.clips}
   })
   console.log('model',kit)
+  if(action==='cockpit'){
+    await page.keyboard.press('v')
+    await new Promise(r=>setTimeout(r,450));await snap('visor')
+    await page.keyboard.down('w')
+    await new Promise(r=>setTimeout(r,1500));await snap('gas')
+    await page.keyboard.up('w')
+    return
+  }
+  if(action==='summits'){
+    for(const [name,x,z,yaw] of [['first',127.875,-496.339,-1.617],['upper',137.216,-1066.682,-.864],['climb',-48.158,-1638.211,1.602],['return',187.019,-1934.851,-1.546],['bend',139.477,-3078.281,-1.542],['summit',0,-3300,0]]){
+      await page.evaluate(({x,z,yaw})=>{
+        const {app,b,s}=rideQA
+        Object.assign(b,{x,z,yaw,height:undefined,speed:0,frontHeight:undefined,rearHeight:undefined})
+        app.refresh(b,s)
+      },{x,z,yaw})
+      await new Promise(r=>setTimeout(r,650));await snap(name)
+    }
+    return
+  }
   if(action==='poster'){
     // Real in-engine frame, captured without overlays, for the install page.
     const frames=await page.evaluate(async()=>{
@@ -32,7 +51,7 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     await snap('fallback')
     return
   }
-  assert.ok(kit.ok&&kit.skin&&kit.clips.length>=14)
+  assert.ok(kit.ok&&kit.motor&&kit.skin&&kit.clips.length>=16)
   const click=async id=>{
     const handle=await page.waitForSelector('#'+id+':enabled',{visible:true,timeout:5000})
     await (mobile?handle.tap():handle.click())
@@ -112,8 +131,8 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     return
   }
   if(action==='profile'){await measure();return}
-  if(action==='turntable'){
-    const frames=await page.evaluate(async()=>{
+  if(action==='turntable'||action==='studio'){
+    const frames=await page.evaluate(async spin=>{
       const T=await import('./web/vendor/three.module.js')
       const {app}=rideQA,{renderer,model,kit}=app
       const stage=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,.02,50)
@@ -147,9 +166,9 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
       bike.visible=true;rider.visible=false
       shot('stand',-.86,.26,{walking:true})
       rider.visible=true
-      for(let i=0;i<96;i++)shot('spin'+String(i).padStart(3,'0'),i*pi/48,.145,{time:i/24})
+      if(spin)for(let i=0;i<96;i++)shot('spin'+String(i).padStart(3,'0'),i*pi/48,.145,{time:i/24})
       return frames
-    })
+    },action==='turntable')
     for(const [id,data] of Object.entries(frames))await writeFile(dir+'/'+id+'.jpg',Buffer.from(data,'base64'))
     return
   }
@@ -284,7 +303,7 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
   if(action==='hike'){
     const reach=async target=>page.evaluate(target=>{
       const {w,app,physics,hud}=rideQA
-      const k=app.land.stops().find(t=>t.id==='2:1:247:0:0')
+      const k=app.land.stops().find(t=>t.id===rideQA.user.generator+':1:247:0:0')
       const [x,z]=typeof target==='number'?[k.x+target*Math.sin(k.yaw),k.z+target*Math.cos(k.yaw)]:target
       function hold(code,n){
         dispatchEvent(new KeyboardEvent('keydown',{code}))

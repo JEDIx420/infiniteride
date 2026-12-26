@@ -42,6 +42,13 @@ for n in data['nodes']:
         tri=n['tri']
         mesh=geometry(n['name'],triples(n['pos']),list(zip(tri[::3],tri[1::3],tri[2::3])))
         mesh.normals_split_custom_set_from_vertices(triples(n['normal']))
+        if 'uv' in n:
+            # Runtime and GLB samplers address the first scanline at V=0.
+            atlas=mesh.uv_layers.new(name='Cut')
+            uv=n['uv']
+            for loop in mesh.loops:
+                j=loop.vertex_index*2
+                atlas.data[loop.index].uv=(uv[j],1.-uv[j+1])
         color=mesh.color_attributes.new(name='Tint',type='FLOAT_COLOR',domain='POINT')
         rgb=n['rgb']
         for i,c in enumerate(color.data):c.color=(*rgb[i*3:i*3+3],1.)

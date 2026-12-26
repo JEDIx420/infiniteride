@@ -16,9 +16,11 @@ export function weather(user,region){
 // supplies cloud banks, thin cirrus and pinpoints at night.
 const shader=`
 varying vec3 v;
-uniform float day,clock,rain,mist,alt;
+uniform float day,clock,rain,mist,alt,elevation;
+uniform vec2 valley;
 uniform vec3 sunDir;
-uniform sampler2D noiseField;
+uniform sampler2D noiseField, panorama;
+uniform float skyBlend;
 float fbm(vec2 p){
   float f=0.,a=.55;
   for(int i=0;i<6;i++){
@@ -44,8 +46,51 @@ void main(){
   vapor*=1.68-1.32*thickness;
   vapor+=vec3(3.,1.94,1.05)*pow(s,12.)*(1.-thickness);
   col=mix(col,vapor,thickness*smoothstep(0.,.15,y));
+  // The source sun lies at 1255/2048 of the horizon. Rotate with the
+  // simulated sun and fade the low cloud deck under heavy weather.
+  if(skyBlend>0.){
+    float azimuth=atan(d.x,-d.z)-atan(sunDir.x,-sunDir.z);
+    vec2 uv=vec2(.61279+azimuth*.159155,asin(y)*.63662);
+    vec3 sky=(exp2(texture2D(panorama,uv).rgb*6.)-1.)*.25;
+    sky=mix(sky*vec3(.42,.57,.72),sky*vec3(.85,.69,.60),low*.86);
+    sky+=.35*flame*vec3(1.,.58,.3);
+    col=mix(col,sky,skyBlend*smoothstep(-.08,.064,d.y)*(1.-.7*rain));
+  }
   col=mix(col,vec3(.21,.30,.38)*(1.6-.68*thickness),rain*.92);
   col+=vec3(1.,.68,.33)*(1.-.96*rain)*(.6*pow(s,28.)+vec3(3.8,2.72,1.04)*pow(s,380.)+16.*smoothstep(.99972,.99987,s));
+  // Distant arêtes and valley cloud below the summit. Sample a continuous
+  // cylinder of directions, avoiding a seam as the heading crosses north.
+  float high=smoothstep(38.,450.,elevation);
+  if(high>0. && d.y<.42){
+    vec2 ray=normalize(d.xz+vec2(.00001));
+    float h=clamp(elevation/1000.,0.,1.3);
+    vec3 sunFog=mix(vec3(.23,.375,.47),vec3(1.4,.83,.48),low*(.21+flame));
+    vec3 valleyColor=mix(sunFog*1.6,col,smoothstep(-.14,.17,d.y));
+    for(int layer=0;layer<4;layer++){
+      float i=float(layer);
+      vec2 uv=ray*(.019+i*.0065)+valley*(.0000017+i*.0000016)+vec2(.17,.028)*i;
+      float n=fbm(uv);
+      float shoulder=abs(n-.51);
+      float skyline=.136+.33*(n-.49)-.047*i-.052*h*(1.+i*.27)-.105*shoulder;
+      float inside=1.-smoothstep(skyline-.002,skyline+.002,d.y);
+      // Break the silhouette into spurs which descend into the mist.
+      float slope=skyline-d.y;
+      vec2 axis=vec2(-ray.y,ray.x);
+      vec2 g=uv+axis*(slope*.021*sin(83.*n)+.004*d.y)+ray*d.y*.018;
+      float facet=texture2D(noiseField,4.*g).r-.5;
+      float ribs=texture2D(noiseField,17.*g).r-.5;
+      float scrub=texture2D(noiseField,65.*g).r-.5;
+      float lit=clamp(.41+facet+.5*ribs+.29*scrub,0.,1.);
+      vec3 stone=mix(vec3(.027,.068,.079),vec3(.173,.235,.19),lit);
+      stone+=sunFog*(.24+.4*flame)*smoothstep(.61,.94,lit);
+      float veil=clamp(.68-.166*i+2.25*(skyline-d.y)+rain*.16+mist*.09,.1,.96);
+      valleyColor=mix(valleyColor,mix(stone,sunFog,veil),inside);
+    }
+    float vaporBand=exp(-abs(d.y+.08+h*.055)*8.);
+    float sea=fbm(ray*.071+valley*.000012+vec2(.000023*clock,.053*d.y));
+    valleyColor=mix(valleyColor,sunFog*1.75,.45*vaporBand*smoothstep(.29,.68,sea));
+    col=mix(col,valleyColor,high*(1.-smoothstep(.21,.39,d.y)));
+  }
   vec3 night=mix(vec3(.035,.057,.11),vec3(.002,.005,.021),pow(y,.39));
   float stars=texture2D(noiseField,d.xz*2.17/(y+.35)).r;
   night+=vec3(.95,.92,.82)*smoothstep(.967,1.,stars)*smoothstep(.05,.34,y)*(1.-rain);
@@ -89,8 +134,8 @@ export function shadow(bike){
     g.addColorStop(0,'rgba(5,7,12,'+a+')');g.addColorStop(.48,'rgba(5,7,12,'+a*.58+')');g.addColorStop(1,'rgba(5,7,12,0)')
     ctx.fillStyle=g;ctx.fillRect(-1,-1,2,2);ctx.restore()
   }
-  spot(128,64,126,.6)
-  if(bike)for(const y of [65,191])spot(y,23,33,.88)
+  spot(128,64,126,bike?.78:.6)
+  if(bike)for(const y of [65,191])spot(y,27,37,.97)
   const plane=new T.Mesh(new T.PlaneGeometry(bike?1.46:.82,bike?2.76:.92).rotateX(-Math.PI/2),
     new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}))
   plane.renderOrder=1
@@ -120,7 +165,7 @@ function shower(){
   return mesh
 }
 export function atmosphere(scene,renderer){
-  const uniforms={day:{value:1},clock:{value:0},mist:{value:0},rain:{value:0},alt:{value:.25},sunDir:{value:new T.Vector3()},noiseField:{value:field()}}
+  const uniforms={panorama:{value:null},skyBlend:{value:0},valley:{value:new T.Vector2()},elevation:{value:0},day:{value:1},clock:{value:0},mist:{value:0},rain:{value:0},alt:{value:.25},sunDir:{value:new T.Vector3()},noiseField:{value:field()}}
   const sky=new T.Mesh(new T.SphereGeometry(3300,44,24),new T.ShaderMaterial({
     uniforms,side:T.BackSide,depthWrite:false,
     vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -135,13 +180,28 @@ export function atmosphere(scene,renderer){
   renderer.shadowMap.type=T.PCFSoftShadowMap
   const rain=shower()
   scene.fog=new T.FogExp2(0xecdabe,.0045)
-  scene.environment=reflectedLight()
+  const fallback=scene.environment=reflectedLight()
+  if(!renderer.isSoftware){
+    new T.TextureLoader().load(new URL('./art/light.webp',import.meta.url).href,tex=>{
+      tex.wrapS=T.RepeatWrapping
+      uniforms.panorama.value=tex
+      uniforms.skyBlend.value=.93
+    })
+    import('./vendor/HDRLoader.js').then(({HDRLoader})=>new HDRLoader().loadAsync(new URL('./art/canopy.hdr',import.meta.url).href)).then(tex=>{
+      tex.mapping=T.EquirectangularReflectionMapping
+      scene.environment=tex
+      fallback.dispose()
+    }).catch(()=>{}) // Keep the procedural probe if this optional texture is missing.
+  }
   scene.add(sky,sun,sun.target,fill,lamp,lamp.target,inside,rain)
   const horizon=scene.getObjectByName('Distant ridges')
   const night=new T.Color(0x243655),haze=new T.Color(),amber=new T.Color(0xffbd85),blue=new T.Color(0x88b2ce),fog=new T.Color(0x91a6ad)
   return (state,camera,user,t,x,h,z,yaw,venue)=>{
     const a=(user.hour-6)*Math.PI/12,alt=Math.sin(a),day=smooth(alt,-.18,.25),warm=1-smooth(alt,.08,.68)
     const sd=uniforms.sunDir.value.set(.57*Math.cos(a),Math.max(.06,alt)*(.56+.48*alt),-.85).normalize()
+    uniforms.elevation.value=h
+    const observer=state.walking?state.walk:state.bike
+    uniforms.valley.value.set(observer.x,observer.z)
     uniforms.alt.value=alt;uniforms.day.value=day;uniforms.clock.value=t
     uniforms.rain.value=state.rain;uniforms.mist.value=state.mist
     sky.position.copy(camera.position)
@@ -150,7 +210,7 @@ export function atmosphere(scene,renderer){
     sun.color.set(0xfff6de).lerp(amber,warm)
     sun.intensity=day*(3.6+warm*1.35)*(1-state.rain*.86)
     fill.intensity=.26+day*(1.57-state.rain*.21)
-    scene.environmentIntensity=.14+day*(.93-state.rain*.26)
+    scene.environmentIntensity=.12+day*(.61-state.rain*.18)
     haze.copy(blue).lerp(amber,warm*.34).lerp(fog,state.rain)
     scene.fog.color.copy(night).lerp(haze,day)
     scene.fog.density=.0038+state.mist*.0052

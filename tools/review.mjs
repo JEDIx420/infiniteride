@@ -9,7 +9,7 @@ const local = '/opt/homebrew/lib/node_modules/lighthouse/node_modules/puppeteer-
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const puppeteer=require(process.env.PUPPETEER_PATH || (existsSync(local)?local:'../build/node_modules/puppeteer-core'))
 const [name='review',root='.',action='opening',size='1280x800'] = process.argv.slice(2)
-const [width,height] = size.split('x').map(Number),mobile=true
+const [width,height] = size.split('x').map(Number),mobile=width<1050||action==='controls'
 const dir='captures/'+name
 await mkdir(dir,{recursive:true})
 const server=serve(root,0,!['opening','cpu'].includes(action))
@@ -19,9 +19,8 @@ const browser=await puppeteer.launch({executablePath:process.env.CHROME || chrom
 const page=await browser.newPage()
 const failures=[]
 try {
-  await page.setViewport({width,height,hasTouch:true,isMobile:true,isLandscape:width>height,deviceScaleFactor:1})
-  await page.setUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36')
-  await page.evaluateOnNewDocument(()=>Object.defineProperty(navigator,'standalone',{value:true}))
+  await page.setViewport({width,height,hasTouch:mobile,isMobile:mobile,isLandscape:width>height,deviceScaleFactor:1})
+  if(mobile)await page.setUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/142.0.0.0 Mobile Safari/537.36')
   await page.setBypassServiceWorker(true)
   if(action==='degraded')await page.evaluateOnNewDocument(()=>{
     for(const feature of ['localStorage','indexedDB','Worker']){

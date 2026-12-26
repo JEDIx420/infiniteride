@@ -19,7 +19,7 @@ for(const name of readdirSync(output,{recursive:true})){
   if(!statSync(file).isFile())continue
   const data=readFileSync(file)
   if(data.subarray(0,43).toString().startsWith('version https://git-lfs'))throw Error(name+' needs Git LFS')
-  if(!/^(index\.html|manifest\.webmanifest|sw\.js|\.nojekyll|web\/(?:[\w.\/-]+\.(?:css|js|glb|mp3|svg|webp|png)|vendor\/LICENSE))$/.test(name))throw Error('Unreviewed public asset '+name)
+  if(!/^(index\.html|manifest\.webmanifest|sw\.js|\.nojekyll|web\/(?:[\w.\/-]+\.(?:css|js|glb|mp3|svg|webp|png|bin|hdr|md)|vendor\/LICENSE))$/.test(name))throw Error('Unreviewed public asset '+name)
   total+=data.length
   compressed+=Math.min(data.length,gzipSync(data).length)
 }

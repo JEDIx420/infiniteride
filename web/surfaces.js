@@ -2,7 +2,7 @@ import * as T from './vendor/three.module.js'
 
 // Preserve the lane paint and dry shoulder mask beneath the fine relief.
 // The two surfaces have independent UV scales, both in metres at source.
-export function enrich(road,ground) {
+export function enrich(road,ground,cliff) {
   const loader=new T.TextureLoader(),assets=[]
   let disposed=false
   function load(name,fn) {
@@ -10,7 +10,7 @@ export function enrich(road,ground) {
       if(disposed)return
       tex.wrapS=tex.wrapT=T.RepeatWrapping
       tex.anisotropy=4
-      if(name!=='normal')tex.colorSpace=T.SRGBColorSpace
+      if(name!=='normal'&&name!=='fracture')tex.colorSpace=T.SRGBColorSpace
       fn(tex)
     }))
   }
@@ -27,12 +27,19 @@ export function enrich(road,ground) {
       material.needsUpdate=true
     })
   }
+  if(cliff){
+    let count=0
+    for(const name of ['ledge','fracture'])load(name,t=>{
+      cliff[name].value=t
+      if(++count===2)cliff.survey.value=1
+    })
+  }
   detail(road,'road',`
     vec3 aggregate = texture2D(grainMap, vMapUv*vec2(4.33,4.)).rgb;
     float asphalt = dot(aggregate, vec3(.22,.69,.09));
     float paint = smoothstep(.20,.48,diffuseColor.g);
     float relief = clamp(.16+asphalt*9.7,.36,2.2);
-    diffuseColor.rgb *= mix(vec3(.985,1.,1.025)*relief,vec3(.97),paint);`)
+    diffuseColor.rgb *= mix(vec3(.91,.86,.78)*relief,vec3(.97),paint);`)
   detail(ground,'ground',`
     vec3 loam = texture2D(grainMap, vMapUv*3.75).rgb;
     float earth = smoothstep(-.03,.12,diffuseColor.r-diffuseColor.g);

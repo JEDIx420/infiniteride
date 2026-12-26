@@ -2,11 +2,12 @@
 
 Ride out after the rain in the Western Ghats. Find a place to stop, photograph the valley or get a table facing the road. Pick a song of your own on the veranda. There is no finish line.
 
-[Install Infinite Ride](https://jedix420.github.io/infiniteride/) on a phone or tablet. Open it from the home screen and turn the device sideways. Desktop browsers show a QR code. Portrait orientation pauses gameplay.
+[Play Infinite Ride in your browser](https://jedix420.github.io/infiniteride/). Open it on a computer or turn your phone or tablet sideways. Tap **Start riding** for the café road or **Mountain pass** to start at 369 m and climb towards the 918 m summit. The full route from the north fork includes 40 hairpins over 20.4 km.
 
-- In Safari, open **Share → Add to Home Screen**, keep **Open as Web App** enabled if offered, then tap **Add**.
-- In Android Chrome, use **Install Infinite Ride** or **⋮ → Add to Home screen → Install**.
-- Allow the first download to finish online. For a previous browser save, choose **Export saved journey** on the installer, then use **Pause → Saved journeys → Load a trip file** inside the app.
+- **Keyboard** — W for gas, A and D to steer, Space to brake and S to reverse. Use V for the rider’s view, R for cruise, E to park or remount, M for the map, and Esc to pause. Walk with WASD. Use F at a venue, G for guitar and C for photography.
+- **Touch** — Hold Gas with your right thumb and use the steering pad with your left. Ride in landscape. Rotating upright pauses play.
+- **Optional installation** — Choose Install game or use Safari’s Share → Add to Home Screen. Let the first download finish online. Look for “Ready for offline play” in the install guide.
+- **Switching devices** — Use Pause → Saved journeys to export a trip and load the file on another device. Browser and installed app storage can be separate.
 
 ![In-engine view on the road to B-Side](web/art/pass.webp)
 
@@ -20,7 +21,7 @@ cd infiniteride
 npm start
 ```
 
-Open [the local installer](http://127.0.0.1:8080/infiniteride/). For local play tests, use the Chrome emulation harness below. An installed phone build needs HTTPS. WebGL 2 provides the full scene. The CPU preview shares the simulation and has reduced visual effects. A static server is required for modules and workers.
+Open [the local game](http://127.0.0.1:8080/infiniteride/). For local play tests, use the Chrome emulation harness below. An installed phone build needs HTTPS. WebGL 2 provides the full scene. The CPU preview shares the simulation and has reduced visual effects. A static server is required for modules and workers.
 
 ## A first ride
 
@@ -29,6 +30,7 @@ The first journey uses seed 247. B-Side is on your left about 45 m up the road. 
 | Action | Touch controls |
 | --- | --- |
 | Ride | Hold Gas. Slide the steering pad or press toward either end. Release to straighten. Drag across the world to look around. |
+| View | Tap the visor under Pause to switch between chase and rider’s-eye views. Battery saver disables live mirror rendering. |
 | Pace | Tap Cruise above 20 km/h. Brake cancels it. Corner speed assist is enabled by default and can be switched off in settings. |
 | Stop | Hold Brake. Tap Park to get off, R to paddle backwards. Pause has a road recovery option. |
 | Walk | Hold Walk or Back and steer. Tap Ride beside the bike to remount. |
@@ -52,7 +54,7 @@ npm run package -- --verify
 
 The packaging command uses Git, tar and zip. It builds from committed HEAD and prints the location of a clean source snapshot, the static site and a Pages ZIP. Only `index.html`, `.nojekyll`, `sw.js`, `manifest.webmanifest` and `web/` belong at the root of the Pages artifact. No external service, secrets or CDN are needed. Packaging does not publish a site.
 
-Read [the mobile rebuild plan](docs/mobile-plan.md) and [the release record](docs/release.md) for browser checks, the model turntable, references and asset provenance. The [Godot study](project.godot) remains separate from the browser game.
+Read [the release record](docs/release.md) and [asset credits](web/CREDITS.md) for browser checks, the model turntable, references and asset provenance. The [Godot study](project.godot) remains separate from the browser game.
 
 ## Production references
 

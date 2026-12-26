@@ -81,6 +81,7 @@ function materials(seed,version){
   const road=new THREE.MeshStandardMaterial({map:asphalt,roughness:0.73,side:THREE.DoubleSide,vertexColors:true});
   const ground=new THREE.MeshLambertMaterial({map:soil,vertexColors:true});
   const rock=version===3?gneiss(texture,randomSource(seed^718)):null
+  const cliff={ledge:{value:rock},fracture:{value:rock},survey:{value:0}}
   // Each vertex carries its nearest foundation's signed local coordinates.
   // A soft contact edge stays attached to slopes even with shadows disabled.
   ground.onBeforeCompile=shader=>{
@@ -93,9 +94,10 @@ function materials(seed,version){
         diffuseColor.rgb *= 1.-smoothstep(.96,1.,vApron.z)*shade;`)
     if(rock){
       shader.uniforms.stone={value:rock}
+      Object.assign(shader.uniforms,cliff)
       shader.vertexShader='varying vec4 bed;\n'+shader.vertexShader.replace(
         '#include <begin_vertex>','#include <begin_vertex>\nbed=vec4(position.xyz,normal.y);')
-      shader.fragmentShader='uniform sampler2D stone; varying vec4 bed;\n'+shader.fragmentShader.replace(
+      shader.fragmentShader='uniform sampler2D stone, ledge, fracture; uniform float survey; varying vec4 bed;\n'+shader.fragmentShader.replace(
         '#include <color_fragment>',`#include <color_fragment>
           vec2 faultUV=vec2(bed.x-bed.z,bed.y)/32.;
           vec3 crust=texture2D(stone,faultUV).rgb;
@@ -104,12 +106,29 @@ function materials(seed,version){
           vec3 talus=texture2D(stone,vec2(bed.z-bed.x,bed.y-bed.x*.125)/3.).rgb;
           float wall=1.-smoothstep(.54,.87,bed.w-.63*(crust.g-.15)-.27*(talus.r-.15));
           vec3 rockTint=(.35+crust*1.9+talus*2.1)*stoneColor;
+          // Each projection repeats an integral number of times across a
+          // 288 m tile. Mix along the ridge to avoid pinching oblique walls.
+          vec3 fractureN=vec3(0.);
+          if(survey>.5){
+            vec2 folded=(crust.rg-.15)*vec2(.27,.13);
+            vec2 cutA=vec2(bed.x,bed.y+.125*bed.x)/6.+folded;
+            vec2 cutB=vec2(bed.z,bed.y-.125*bed.z)/6.+folded;
+            vec3 axis=abs(cross(dFdx(bed.xyz),dFdy(bed.xyz)));
+            float crossFade=smoothstep(.18,.82,axis.x/(axis.x+axis.z+.000001));
+            vec3 tintA=texture2D(ledge,cutA).rgb;
+            vec3 tintB=texture2D(ledge,cutB).rgb;
+            vec3 rockScan=mix(tintA,tintB,crossFade);
+            rockTint=rockScan*vec3(.81,.93,1.02)*(.49+crust*2.0+talus*1.4+stoneColor*.86);
+            vec2 a=texture2D(fracture,cutA).xy*2.-1.;
+            vec2 b=texture2D(fracture,cutB).xy*2.-1.;
+            fractureN=mix(vec3(a,0.),vec3(0.,b.y,b.x),crossFade);
+          }
           diffuseColor.rgb=mix(diffuseColor.rgb,rockTint,wall);`)
       shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
         #include <normal_fragment_maps>
         float relief=stoneColor.g+.42*talus.g;
         vec3 groove=vec3(dFdx(relief),dFdy(relief),0.);
-        normal=normalize(normal+groove*wall*.63);`)
+        normal=normalize(normal+wall*(groove*.47+mat3(viewMatrix)*fractureN*.63));`)
     }
   }
   const pores=texture(256,256,(u,v,b,i)=>{
@@ -122,7 +141,7 @@ function materials(seed,version){
   let release,retired=false
   if(typeof document!=='undefined'){
     import('./surfaces.js').then(({enrich})=>{
-      if(!retired)release=enrich(road,ground)
+      if(!retired)release=enrich(road,ground,rock?cliff:null)
     }).catch(()=>{}) // The procedural aggregate is also the offline material.
   }
   const steel=new THREE.MeshStandardMaterial({color:0x8d9497,vertexColors:true,side:THREE.DoubleSide,metalness:.32,roughness:.68})
@@ -673,18 +692,18 @@ function highlands(x,z){
     escarpment*edge*187*smooth(clamp((2070-Math.abs(z+13))/900))
 }
 function makeHorizon(seed,version){
-  const count=147,mid=(count-1)/2,pitch=28
+  const count=187,mid=(count-1)/2,pitch=22
   const positions=new Float32Array(count*count*3),colors=new Float32Array(positions.length),indices=[]
   let current=new Float32Array(count*count*3),spare=new Float32Array(current.length)
   for(let i=1;i<count;i++)for(let j=1;j<count;j++){
-    if(Math.hypot(i-mid,j-mid)<9)continue
+    if(Math.hypot(i-mid,j-mid)<11)continue
     const n=i*count+j;indices.push(n-count-1,n-1,n,n-count-1,n,n-count)
   }
   const geo=new THREE.BufferGeometry()
   geo.setIndex(indices)
   geo.setAttribute('position',new THREE.BufferAttribute(positions,3))
   geo.setAttribute('color',new THREE.BufferAttribute(colors,3))
-  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}))
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}))
   // The base of each ridge disappears into the same fog as the trees.
   // Apply it in output space like Three's fog chunk, after tone mapping.
   mesh.material.onBeforeCompile=shader=>{
@@ -703,7 +722,7 @@ function makeHorizon(seed,version){
   const summit=new THREE.Color(0x496777),haze=new THREE.Color(0xd8d8d0),tint=new THREE.Color()
   let lastX,lastZ
   mesh.move=(x,z,ox,oz)=>{
-    const cx=Math.round(x/84)*84,cz=Math.round(z/84)*84
+    const cx=Math.round(x/(pitch*3))*(pitch*3),cz=Math.round(z/(pitch*3))*(pitch*3)
     mesh.position.set(cx-ox,0,cz-oz)
     if(cx===lastX&&cz===lastZ)return
     const sx=(cx-lastX)/pitch,sz=(cz-lastZ)/pitch
@@ -723,11 +742,16 @@ function makeHorizon(seed,version){
       }
       const d=Math.sqrt(dx*dx+dz*dz)
       positions[n]=dx
-      positions[n+1]=spare[n]-(version===3?284:96)*(1-smooth(clamp((d-290)/155)))+spare[n+1]*(.075+.925*smooth(clamp((d-410)/560)))
+      positions[n+1]=spare[n]-(version===3?Math.min(12,d*.025):0)-(version===3?284:96)*(1-smooth(clamp((d-290)/155)))+spare[n+1]*(.075+.925*smooth(clamp((d-410)/560)))
+      // Distant rock outcrops are visual only. Their world-space phase
+      // stays fixed as the sampling grid slides over the player.
+      const u=cx+dx,v=cz+dz
+      const crags=Math.sin(.17*u+.05*v)*Math.cos(.13*v)+.61*Math.cos(.097*u-.085*v)
+      positions[n+1]+=crags*6*smooth(clamp((d-420)/280))
       positions[n+2]=dz
       const slope=j&&i?(positions[n-2]-positions[n-count*3+1])/pitch:0
       const wash=clamp((d-220)/1770-.093*spare[n+2]+.087*clamp(slope,-1,1))
-      tint.copy(summit).lerp(haze,wash).toArray(colors,n)
+      tint.copy(summit).lerp(haze,wash).multiplyScalar(1+.068*crags).toArray(colors,n)
     }
     const tmp=current;current=spare;spare=tmp
     geo.attributes.position.needsUpdate=geo.attributes.color.needsUpdate=true

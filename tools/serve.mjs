@@ -5,7 +5,7 @@ import {extname,resolve} from 'node:path'
 import {gzipSync} from 'node:zlib'
 
 export function serve(root = '.', port = 8080, review = false) {
-  const mime = {'.webmanifest':'application/manifest+json','.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.woff2':'font/woff2','.wasm':'application/wasm'}
+  const mime = {'.bin':'application/octet-stream','.webmanifest':'application/manifest+json','.hdr':'image/vnd.radiance','.md':'text/plain','.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.webp':'image/webp','.jpg':'image/jpeg','.png':'image/png','.woff2':'font/woff2','.wasm':'application/wasm'}
   const server = createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost')
     const path = decodeURI(url.pathname).replace(/^\/infiniteride\//,'') || 'index.html'

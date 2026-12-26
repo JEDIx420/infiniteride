@@ -1,11 +1,13 @@
 // node tools/mobile.mjs [https://example.org/infiniteride/]
-// Real touch events in headless Chromium. The installed state is emulated.
+// Keyboard and real touch events in headless Chromium. Standalone mode and
+// the standard-mapping controller are emulated. No game debug API is used.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir,writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
+import { newTrip,tripKey } from '../web/journal.js'
 
 const require=createRequire(import.meta.url)
 const local='/opt/homebrew/lib/node_modules/lighthouse/node_modules/puppeteer-core'
@@ -15,9 +17,9 @@ const ua='Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/142
 const phone={width:844,height:390,deviceScaleFactor:1,hasTouch:true,isMobile:true,isLandscape:true}
 const portrait={...phone,width:390,height:844,isLandscape:false}
 const desktop={width:1280,height:800}
-const url=process.argv[2],dir='captures/mobile-'+(url?'public':'local')
+const url=process.argv[2],dir='captures/web-'+(url?'public':'local')
 const report={emulation:true,phone,desktop,frames:[],failures:[]}
-let server,browser,page
+let server,browser,page,holdModels
 await mkdir(dir,{recursive:true})
 
 async function frame(name){
@@ -42,7 +44,8 @@ async function open(viewport,installed=false,agent=ua){
   await page.setCacheEnabled(false)
   await page.setRequestInterception(true)
   page.on('request',r=>{
-    if(r.url().startsWith(report.base)||/^(blob:|data:)/.test(r.url()))r.continue()
+    if(holdModels&&r.url().startsWith(report.base)&&r.url().endsWith('.glb'))holdModels.push(r)
+    else if(r.url().startsWith(report.base)||/^(blob:|data:)/.test(r.url()))r.continue()
     else{report.failures.push('Outside application scope '+r.url());r.abort()}
   })
   page.on('response',r=>{if(r.status()>=400)report.failures.push(r.status()+' '+r.url())})
@@ -56,10 +59,19 @@ async function gate(selector){
     document.querySelector('#game').inert&&!document.querySelector('#gate').hidden))
   assert.equal(await page.$eval('#game',el=>el.getClientRects().length),0)
 }
-async function installed(){
+async function playable(){
   await visible('#game #start:enabled')
   assert.ok(await page.$eval('#gate',el=>el.hidden))
   assert.equal(await page.$eval('#error',el=>el.textContent),'')
+}
+const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem(localStorage.getItem('infinite-ride:current'))))
+async function controller(steer=0,button=-1){
+  await page.evaluate((steer,button)=>{
+    const gamepad={mapping:'standard',connected:true,index:0,axes:[steer,0,0,0],
+      buttons:Array.from({length:16},(_,i)=>({pressed:i===button,value:i===button?1:0}))}
+    Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[gamepad]})
+  },steer,button)
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
 }
 async function pad(selector,id,x=.5){
   const box=await (await visible(selector)).boundingBox()
@@ -94,8 +106,22 @@ try {
     '--enable-gpu','--no-first-run','--disable-background-networking','--enable-unsafe-swiftshader'
   ]})
   report.chrome=await browser.version()
+  // Delay model requests until we can observe the initial travel image.
+  // This first navigation is a functional check, not a timing benchmark.
+  holdModels=[]
   await open(desktop)
-  await gate('#qr')
+  await visible('body.loading #start:disabled')
+  await visible('body.loading #mountain:disabled')
+  await page.keyboard.press('Enter')
+  assert.match(await page.$eval('#shade',el=>getComputedStyle(el).backgroundImage),/pass.webp/)
+  await frame('desktop-loading')
+  const waiting=holdModels
+  holdModels=null
+  await Promise.all(waiting.map(request=>request.continue()))
+  await playable()
+  await frame('desktop-title')
+  await page.click('#install')
+  await visible('#qr')
   await page.$eval('#qr',img=>img.decode())
   report.manifest=await page.evaluate(async()=>{
     const url=document.querySelector('link[rel=manifest]').href
@@ -114,12 +140,150 @@ try {
   assert.equal(report.manifest.orientation,'landscape')
   for(const edge of ['192x192','512x512'])assert.ok(report.manifest.dimensions.includes(edge))
   await frame('desktop-install')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#installCopy',{hidden:true})
+  await page.focus('#start')
+  await page.keyboard.press('Enter')
+  await visible('#dash')
+  await page.waitForSelector('#move',{hidden:true})
+  await frame('desktop-ride')
+  await page.keyboard.press('v')
+  await visible('#visor[aria-pressed=true]')
+  await frame('desktop-visor')
+  await page.keyboard.down('w')
+  await page.waitForFunction(()=>+document.querySelector('#speed').textContent>=18)
+  await page.keyboard.down('a')
+  report.keyLeft=await bank(-1)
+  await frame('visor-turn')
+  await page.keyboard.up('a')
+  await page.keyboard.down('d')
+  report.keyRight=await bank(1)
+  await page.keyboard.up('d')
+  await page.keyboard.up('w')
+  await page.keyboard.down('Space')
+  await page.waitForFunction(()=>document.querySelector('#speed').textContent==='0')
+  await page.keyboard.up('Space')
+  await page.keyboard.press('m')
+  await painted('#chart')
+  await page.keyboard.press('m')
+  await page.keyboard.press('e')
+  await visible('#foot')
+  await page.waitForSelector('#visor',{hidden:true})
+  await visible('#mount')
+  await page.keyboard.press('c')
+  await visible('#finder')
+  await page.keyboard.press('Space')
+  await visible('#print')
+  await page.$eval('#print',img=>img.decode())
+  await frame('desktop-photo')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await visible('#pauseInstall')
+  await page.click('#pauseInstall')
+  await visible('#installCopy')
+  await page.click('#dismissInstall')
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem(localStorage.getItem('infinite-ride:current')))?.shots?.length===1)
+  const before=await saved()
+  await page.click('#pass')
+  await visible('#dash')
+  await frame('desktop-mountain')
+  await visible('#visor[aria-pressed=false]')
+  const after=await saved()
+  assert.equal(after.world,before.world)
+  assert.equal(after.walking,false)
+  assert.ok(Math.hypot(after.x-before.x,after.z-before.z)>500)
+  for(const key of ['km','fuel','cash','shots'])assert.deepEqual(after[key],before[key],key+' changed on shortcut')
+  report.shortcut={from:[before.x,before.z],to:[after.x,after.z],photos:after.shots.length}
+  await controller()
+  await controller(0,7)
+  await page.waitForFunction(()=>+document.querySelector('#speed').textContent>=15)
+  await controller(-.65,7)
+  report.padLeft=await bank(-1)
+  await controller(0,6)
+  await page.waitForFunction(()=>document.querySelector('#speed').textContent==='0')
+  await controller()
+  await controller(0,2)
+  await visible('#foot')
+  await controller()
+  await visible('#mount')
+  await controller(0,8)
+  await controller()
+  await visible('#unpacking')
+  await page.click('#skip')
+  await visible('#guitar')
+  await controller(0,15)
+  await controller()
+  await controller(0,12)
+  await frame('controller-guitar')
+  await controller()
+  await controller(0,1)
+  await visible('#unpacking')
+  await page.click('#skip')
+  await visible('#foot')
+  await controller()
+  await controller(0,2)
+  await controller()
+  await visible('#dash')
+  await visible('#mount')
+  await frame('controller-remount')
+  await controller(0,3)
+  await visible('#visor[aria-pressed=true]')
+  await controller()
+  await controller(0,3)
+  await visible('#visor[aria-pressed=false]')
+  await controller()
+  await controller(0,9)
+  await visible('#resume')
+  await page.click('#settings')
+  await visible('#assist')
+  await controller()
+  await controller(0,13)
+  await controller()
+  await controller(0,0)
+  assert.ok(await page.$eval('#muted',field=>field.checked))
+  await controller()
+  await frame('desktop-controls')
+  await controller(0,1)
+  await visible('#dash')
+  await page.reload({waitUntil:'domcontentloaded'})
+  await playable()
+  assert.match(await page.$eval('#start',el=>el.textContent),/Continue/)
+  assert.equal((await saved()).shots.length,1)
+  // Load a pre-pass save in this disposable browser profile. Switching to
+  // the new road graph must leave the previous journey separately resumable.
+  const legacy={...newTrip(6307,2),revision:7,x:.85,z:-20,km:102.75,cash:18750}
+  await page.evaluate((key,p)=>{
+    localStorage.setItem(key,JSON.stringify(p))
+    localStorage.setItem('infinite-ride:current',key)
+  },tripKey(legacy),legacy)
+  await page.reload({waitUntil:'domcontentloaded'})
+  await playable()
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.click('#mountain')])
+  await visible('#dash')
+  assert.equal((await saved()).generator,3)
+  await page.keyboard.press('Escape')
+  await page.click('#trips')
+  await visible('[data-trip]')
+  await frame('legacy-journeys')
+  const selector=await page.$$eval('[data-trip]',(items,world)=>items.find(b=>b.textContent.includes(world))?.dataset.trip,legacy.world)
+  assert.ok(selector,'separate journey missing')
+  await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded'}),page.click('[data-trip="'+selector+'"]')])
+  await playable()
+  assert.deepEqual(await saved(),legacy)
+  report.legacy=legacy.world
   await open(portrait,false,'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Version/18.3 Mobile/15E148 Safari/604.1')
-  await gate('#installCopy')
+  await gate('#rotate')
+  await page.setViewport(phone)
+  await playable()
+  await page.tap('#install')
+  await visible('#installCopy')
   assert.match(await page.$eval('#steps',el=>el.textContent),/Share.*Add to Home Screen/)
   await frame('iphone-guide')
   await open(phone)
-  await gate('#installCopy')
+  await playable()
+  await frame('phone-title')
+  await page.tap('#install')
+  await visible('#installCopy')
   assert.match(await page.$eval('#steps',el=>el.textContent),/home screen/i)
   await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==='activated')
   const installCheck=await page.createCDPSession()
@@ -128,6 +292,27 @@ try {
   report.installability=await installCheck.send('Page.getInstallabilityErrors')
   assert.deepEqual(report.installability.installabilityErrors,[])
   await frame('phone-install')
+  await page.tap('#dismissInstall')
+  await page.tap('#mountain')
+  await visible('#dash')
+  await visible('#steer')
+  await frame('phone-mountain')
+  assert.match(await page.$eval('#clock',el=>el.textContent),/▲ [1-9]\d+ m/)
+  await page.tap('#visor')
+  await visible('#visor[aria-pressed=true]')
+  await frame('phone-visor')
+  assert.equal((await saved()).km,0)
+  const mountain=await page.createCDPSession()
+  const press=(...touchPoints)=>mountain.send('Input.dispatchTouchEvent',{type:touchPoints.length?'touchStart':'touchEnd',touchPoints})
+  await press(await pad('#go',1))
+  await visible('#corner')
+  await frame('browser-approach')
+  await press()
+  await page.tap('#visor')
+  await visible('#visor[aria-pressed=false]')
+  await press(await pad('#brake',2))
+  await page.waitForFunction(()=>document.querySelector('#speed').textContent==='0')
+  await press()
   await open(portrait,true)
   await gate('#rotate')
   await frame('portrait')
@@ -135,12 +320,13 @@ try {
   report.cache=await page.evaluate(async()=>({worker:navigator.serviceWorker.controller.scriptURL,names:await caches.keys()}))
   assert.equal(report.cache.worker,report.base+'sw.js')
   await page.setViewport(phone)
-  await installed()
+  await playable()
+  await page.waitForSelector('#install',{hidden:true})
   await frame('landscape')
 
   await page.setOfflineMode(true)
   await page.reload({waitUntil:'domcontentloaded'})
-  await installed()
+  await playable()
   report.offline=await page.evaluate(()=>{
     const {type,workerStart,transferSize}=performance.getEntriesByType('navigation')[0]
     return {type,workerStart,transferSize}
@@ -206,10 +392,17 @@ try {
   await touch('touchEnd')
   await frame('resumed')
   assert.equal(await speed(),0)
-  // A two-thumb session ends with a steady cruise, followed by a manual brake.
+  // Steering through a stop can leave us pointing across the shoulder. Use
+  // the actual recovery action to line up with asphalt before testing cruise.
+  await page.tap('#pause')
+  await visible('#road')
+  await page.tap('#road')
+  await visible('#dash')
+  await frame('road-recovery')
   await touch('touchStart',await pad('#go',8))
   await page.waitForFunction(()=>+document.querySelector('#speed').textContent>24)
   await touch('touchEnd')
+  await visible('#cruise')
   await page.tap('#cruise')
   await visible('#cruise[aria-pressed=true]')
   const locked=await speed()

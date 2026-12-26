@@ -17,6 +17,7 @@ export function setup(canvas,user,photo=async()=>{}) {
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(50,1,.048,3650)
   const light=atmosphere(scene,renderer)
   const land=createLandscape(scene,user.seed,user.generator),model=createTourer({software:!gl})
+  const jacket=model.rider.getObjectByName('Jacket')
   const kit=gl?productionKit(model):null
   const buildings=hospitality(scene,land,user,photo)
   scene.add(model.bike,model.rider)
@@ -182,15 +183,32 @@ export function setup(canvas,user,photo=async()=>{}) {
       if((working||playing)&&!wide)camera.rotateX(-.154)
       if(!walking&&!intro&&!user.reduced)camera.rotateZ(bike.lean*user.roll)
     }
-    camera.updateProjectionMatrix()
     model.pose({walking,off,side,step,speed:bike.speed,steer:bike.steer/.53,lean:bike.lean,stride,time,unpack:state.unpack,braking:braking||bike.brake>.08,gear:bike.gear,playing,working,pluck,
       attack,pluckString:attack?.string,pluckDirection:attack?.direction,frets:attack?.frets,seated:!!venue&&playing,
       bootSide:state.bootSide??-1,visitorDistance:camera.position.distanceTo(model.bike.position),
       frontTravel:bike.frontTravel??0,rearTravel:bike.rearTravel??0})
+    const cockpit=state.visor&&!walking&&off==null&&!intro&&!photo
+    camera.near=cockpit?.29:.048
+    if(cockpit){
+      // Use a tucked riding position over the tank. Follow the loaded frame
+      // after suspension and roll, independent of the helmet's decorative bob.
+      const helmet=model.sockets.visor.parent
+      model.mounts.frame.localToWorld(camera.position.set(0,1.36,.085))
+      jacket.visible=false
+      helmet.visible=false
+      const lean=user.reduced?0:bike.lean
+      const glance=clamp(orbit,-1.47,1.47)+lean*.14
+      camera.rotation.set(pitch-.224+clamp(tilt,-.57,.46),yaw+glance,
+        lean*min(.40,user.roll*1.6),'YXZ')
+      camera.fov=clamp(73-(camera.aspect-1.6)*6,66,78)
+    }
+    camera.updateProjectionMatrix()
     kit?.update(camera.position.distanceTo(model.bike.position),!walking&&!intro&&bike.speed>2&&user.quality!=='high')
     fly(time,p.x,h,p.z)
     light(state,camera,user,time,x,h,z,yaw,venue||state.shelter>.6)
+    model.instruments?.(renderer,scene,model,cockpit,efficient,bike,pitch,time)
     renderer.render(scene,camera)
+    if(cockpit)jacket.visible=true
     if(user.quality==='auto'&&dt>.001&&gl&&state.mode==='roam'){
       drag+=dt>(efficient?.041:.025)?1:-.5
       drag=max(-100,drag)

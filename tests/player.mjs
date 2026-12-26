@@ -170,3 +170,51 @@ test('playing responds separately to fret choice, pick direction and string',()=
   assert.ok(left.position.distanceTo(grip)>.11)
   assert.ok(left.getObjectByName('Finger 1').quaternion.angleTo(digit)>.05)
 })
+
+test('alternate bike keeps the contact frame, loaded rack, plate and stowed helmet',()=>{
+  const {pose,mounts,setMotorcycle,sockets}=createTourer()
+  const {frame,frontWheel,rearWheel,luggage,stowed}=mounts
+  const plate=frame.getObjectByName('Rear plate')
+  const rack=new THREE.Box3().setFromObject(luggage,true)
+  assert.ok(rack.max.x-rack.min.x<.9)
+  const stock=[frame,frontWheel,rearWheel].flatMap(g=>g.children.filter(x=>x.isMesh))
+  const imported=new THREE.Mesh(new THREE.SphereGeometry(.1))
+  frame.add(imported)
+  let calls=0,current
+  pose({speed:8,time:.1})
+  setMotorcycle((options,pivots)=>{
+    assert.equal(pivots,mounts)
+    current=options
+    calls++
+  })
+  assert.equal(current.speed,8)
+  assert.ok(stock.length>0&&stock.every(m=>!m.visible))
+  assert.ok(plate.visible&&luggage.visible&&imported.visible)
+  assert.equal(frontWheel.parent,sockets.frontAxle.parent)
+  assert.equal(rearWheel.parent,sockets.rearAxle.parent)
+  pose({walking:true,working:true,time:.15})
+  assert.equal(calls,2)
+  assert.ok(current.working&&stowed.visible)
+  setMotorcycle(null)
+  pose({time:.2})
+  assert.equal(calls,2)
+  assert.ok(stock.every(m=>m.visible))
+})
+
+test('face and panel maps have finite UV coordinates before loading either GLB',()=>{
+  const {rider,mounts}=createTourer()
+  const expected=new Set(['Portrait','Ballistic twill','Waxed canvas','Grained leather'])
+  const mapped=new Set()
+  for(const root of [rider,mounts.luggage])root.traverse(m=>{
+    if(!expected.has(m.material?.name))return
+    const {position,uv}=m.geometry.attributes
+    assert.equal(uv.count,position.count)
+    assert.ok(uv.array.every(Number.isFinite))
+    if(m.material.name==='Portrait'){
+      assert.ok(position.count>3000)
+      assert.ok(uv.array.every(x=>x>=0&&x<=1))
+    }
+    mapped.add(m.material.name)
+  })
+  assert.deepEqual(mapped,expected)
+})

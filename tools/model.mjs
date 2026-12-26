@@ -10,15 +10,16 @@ for(const path of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js']){
   const src=readFileSync('build/node_modules/three/examples/jsm/'+path,'utf8')
   writeFileSync('web/vendor/'+path.split('/')[1],src.replace("from 'three'","from './three.module.js'").replace("from '../utils/BufferGeometryUtils.js'","from './BufferGeometryUtils.js'"))
 }
-const {bike,rider,pose}=createTourer()
+const {bike,rider,pose,fallback}=createTourer()
 const nodes=[],lookup=new Map(),objects=[]
 const transform=o=>[...o.position.toArray(),...o.quaternion.toArray(),...o.scale.toArray()]
 for(const root of [bike,rider])root.traverse(o=>{
   const id=nodes.length
   const n={id,parent:lookup.get(o.parent),name:o.name,pose:transform(o),visible:o.visible}
   lookup.set(o,id);nodes.push(n);objects.push(o)
-  if(!o.isMesh)return
-  const {position,color,normal}=o.geometry.attributes
+  if(!o.isMesh||fallback.has(o))return
+  const {position,color,normal,uv}=o.geometry.attributes
+  if(uv)n.uv=[...uv.array]
   Object.assign(n,{pos:[...position.array],rgb:[...color.array],normal:[...normal.array],tri:[...o.geometry.index.array],
     material:o.material.name,rough:o.material.roughness,metal:o.material.metalness})
 })
