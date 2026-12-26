@@ -1,4 +1,6 @@
 import * as THREE from './vendor/three.module.js';
+import {tickWater,surfaceMaterial,ferry} from './water.js'
+import {inlets,sculpt,reserved,coastKit} from './inlets.js'
 import { createVegetation } from './vegetation.js';
 
 // Horizontal coordinates are absolute JS numbers until writing a tile-local vertex.
@@ -119,7 +121,7 @@ export function createRoads(worldSeed,version=2) {
     if(!intro && !special && unit(i,j,5)>0.56) return null;
     const n=intro?30:32+Math.floor(unit(i,j,6)*32);
     const [x,z]=link.points[n], [a,b]=link.points[n-1], [c,d]=link.points[n+1];
-    const sign=intro || unit(i,j,7)<0.5 ? 1 : -1;
+    const sign=version===2&&i===1&&j===-1?-1:intro || unit(i,j,7)<0.5 ? 1 : -1;
     const yaw=Math.atan2(sign*(d-b),sign*(a-c));
     const kind=special||(intro?'cafe':['coffee','view','lodge','cafe','fuel'][Math.floor(unit(i,j,8)*5)]);
     return {id:(version===2?'2:1:':'')+seed+':'+key(i,j),region:version===2?district(x,z):'Monsoon hills',kind,x:x-Math.sin(yaw)*9,z:z-Math.cos(yaw)*9,yaw};
@@ -257,6 +259,10 @@ function bakeTerrain(plan) {
       .lerp(laterite,1-smooth(clamp((space-4)/4)))
       .lerp(gravel,1-smooth(clamp((pad-8)/4)));
     if(plan.version===2)tint.lerp(gravel,cut(x,z)*.73)
+    if(plan.sites.length){
+      y=sculpt(plan.sites,x,z,y,grade(x,z)-.057,Math.min(space,pad-5),tint)
+      heights[n]=positions[positions.length-2]=y
+    }
     colors.push(tint.r,tint.g,tint.b);
     if(i&&j) indices.push(n-stride-1,n-1,n,n-stride-1,n,n-stride);
   }
@@ -327,6 +333,8 @@ function plantPlot(plan,sample,plants) {
   const tint=(a,b)=>a.clone().multiplyScalar(b);
   function add(kind,x,z,angle,sx,sy,sz,color) {
     if(plan.version===2&&(basin(x,z)<163&&sample(x,z)<-9.95||cut(x,z)>.05))return
+    if(plan.version===2&&x>243&&x<340&&Math.abs(z+356-(x-246)*.48)<17)return
+    if(plan.sites.length&&reserved(plan.sites,x,z,sample(x,z)))return
     plants[kind].push([x-plan.cx,sample(x,z),z-plan.cz,angle,sx,sy,sz,color]);
   }
   // Estate rows hug hillsides, interspersed with access paths and shade trees.
@@ -419,7 +427,9 @@ function makeHorizon(seed,version){
 }
 
 export function prepare(seed,version,i,j){
-  const plan=createRoads(seed,version).plan(i,j),field=bakeTerrain(plan)
+  const plan=createRoads(seed,version).plan(i,j)
+  plan.sites=inlets(plan,district,grade)
+  const field=bakeTerrain(plan)
   const plants={shade:[],palm:[],eucalyptus:[],tea:[],grass:[],bloom:[],marker:[]}
   plantPlot(plan,sampler(plan,field),plants)
   return {plan,field,plants}
@@ -428,12 +438,13 @@ export function prepare(seed,version,i,j){
 export function createLandscape(scene,seed=247,version=2) {
   const roads=createRoads(seed,version), mats=materials(roads.seed);
   const vegetation=createVegetation(randomSource(hash(roads.seed,122,997,21)));
-  const horizon=makeHorizon(roads.seed,version);
+  const horizon=makeHorizon(roads.seed,version),coast=coastKit();
   const balance=new THREE.Color(0xebd9c1);
   balance.setRGB(1/balance.r,1/balance.g,1/balance.b);
-  const lake=new THREE.Mesh(new THREE.PlaneGeometry(404,328,52,46).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({color:0x407a7c,roughness:.21,metalness:.39}))
+  const lake=new THREE.Mesh(new THREE.PlaneGeometry(404,328,52,46).rotateX(-Math.PI/2),surfaceMaterial())
   lake.name='Blue Gap'
-  scene.add(horizon,lake);
+  const boat=ferry()
+  scene.add(horizon,lake,boat);
   const plots=new Map();
   let currentI=Infinity,currentJ=Infinity,oldX=NaN,oldZ=NaN;
   let places=[],paths=[],queue=[];
@@ -454,6 +465,7 @@ export function createLandscape(scene,seed=247,version=2) {
     addSurface(group,meshBuffer(field.p,field.u,field.tri,field.c),mats.ground,'Hills')
     growRoads(plan,group,mats.road,plants);
     vegetation.populate(group,plants);
+    coast.build(group,plan)
     scene.add(group);
     const trees=[...plants.shade,...plants.palm,...plants.eucalyptus].map(([x,,z,,scale])=>[plan.cx+x,plan.cz+z,scale*.181])
     return {plan,group,sample,trees};
@@ -468,7 +480,8 @@ export function createLandscape(scene,seed=247,version=2) {
   function update(x,z,originX=0,originZ=0,{wetness=.65,yaw=0,speed=0,time=0,eco=false}={}) {
     mats.road.roughness=.92-.51*wetness;mats.road.color.setScalar(1-wetness*.49)
     horizon.move(x,z,originX,originZ)
-    lake.position.set(422-originX,-10,-276-originZ);lake.visible=version===2&&Math.hypot(x-422,z+276)<750
+    tickWater(time);boat.userData.sail(time,originX,originZ)
+    lake.position.set(422-originX,-10,-276-originZ);boat.visible=lake.visible=version===2&&Math.hypot(x-422,z+276)<750
     if(scene.fog) horizon.material.color.copy(scene.fog.color).multiply(balance);
     const i=ix(x),j=iz(z);
     const shifted=i!==currentI || j!==currentJ;
@@ -520,6 +533,7 @@ export function createLandscape(scene,seed=247,version=2) {
       const dx=x-plan.cx,dz=z-plan.cz;
       const near=Math.hypot(Math.max(0,Math.abs(dx)-HALF),Math.max(0,Math.abs(dz)-HALF));
       const route=Math.hypot(Math.max(0,-dx-HALF,dx-SIZE-32),Math.max(0,-dz-HALF,dz-SIZE-32));
+      coast.animate(group,time)
       for(const mesh of group.children) {
         switch(mesh.name) {
           case 'grass':
@@ -550,9 +564,10 @@ export function createLandscape(scene,seed=247,version=2) {
   }
   function dispose(){
     stopWorker();for(const plot of plots.values()) remove(plot);
-    plots.clear();
+    plots.clear();places=[];paths=[];queue=[]
+    boat.removeFromParent();boat.traverse(m=>{if(m.geometry)m.geometry.dispose()});boat.children[1].material.dispose()
     scene.remove(horizon,lake);lake.geometry.dispose();lake.material.dispose();
-    horizon.geometry.dispose(); horizon.material.dispose(); mats.dispose(); vegetation.dispose();
+    horizon.geometry.dispose(); horizon.material.dispose(); mats.dispose(); vegetation.dispose();coast.dispose()
   }
   function surface(x,z,heightHint,surfaceId){
     const h=ground(x,z,heightHint,surfaceId),d=roadDistance(x,z),deck=version===2&&cut(x,z)>.03,below=deck&&h<grade(x,z)-1.25,asphalt=!below&&d<WIDTH+.18
@@ -564,6 +579,8 @@ export function createLandscape(scene,seed=247,version=2) {
   function blocked(x,z,r){
     if(version===2&&basin(x,z)<155+r&&ground(x,z)<-10.15)return true
     const i=ix(x),j=iz(z)
+    const sites=plots.get(key(i,j))?.plan.sites
+    if(sites&&coast.solid(sites,x,z,r,ground))return true
     return plots.get(key(i,j))?.trees.some(([tx,tz,rad])=>Math.abs(tx-x)<rad+r&&Math.hypot(tx-x,tz-z)<rad+r)??false
   }
   return {update,ground,roadDistance,surface,blocked,region:version===2?district:()=>'Monsoon hills',stats:()=>({tiles:plots.size,queued:queue.length,pending,revision}),stops:()=>places,nearbyPaths:()=>paths,dispose};

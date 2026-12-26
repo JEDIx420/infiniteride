@@ -104,7 +104,8 @@ function factory() {
     for (let k = 0; k < position.count; ++k) {
       b.p.push(position.getX(k), position.getY(k), position.getZ(k));
       b.n.push(normal.getX(k), normal.getY(k), normal.getZ(k));
-      b.c.push(col.r, col.g, col.b);
+      const w=geo.attributes.shade?.getX(k)??1
+      b.c.push(col.r*w,col.g*w,col.b*w);
     }
     if (geo.index) {
       for (const k of geo.index.array) b.i.push(base + k);
@@ -536,26 +537,42 @@ function clothing(f, torso, helmet, harness) {
 function face(f, head) {
   const {put, ball, line} = f;
   const skin = 0xa9603e, hair = 0x251b1a, beard = 0x392829;
-  put(head, loft('y', [
-    [-.124,.032,.049,-.045],[-.095,.067,.072,-.024],[-.053,.077,.086,-.013],
-    [-.01,.084,.09,-.011],[.043,.084,.093,-.001],[.084,.076,.087,.001],
-    [.113,.054,.063,.01],[.13,.008,.01,.01]
-  ],.85,22),skin);
-  ball(head,[0,-.009,-.097],[.014,.031,.016],skin);
-  ball(head,[0,-.029,-.11],[.017,.013,.013],0xb86e45);
-  ball(head,[0,.075,.013],[.099,.071,.114],hair,'fabric',20);
-  ball(head,[0,.021,.069],[.084,.091,.056],hair);
-  ball(head,[0,-.095,-.061],[.052,.038,.051],beard);
-  line(head,[[-.031,-.068,-.104],[0,-.072,-.108],[.031,-.068,-.104]],.004,0x743a31);
-  for (const s of sides) {
-    ball(head,[s*.082,-.021,.006],[.014,.029,.019],skin);
-    ball(head,[s*.035,.005,-.093],[.017,.006,.005],0xe7d3b8);
-    ball(head,[s*.033,.006,-.098],[.0065,.0065,.003],hair);
-    line(head,[[s*.014,.019,-.097],[s*.036,.024,-.092],[s*.059,.02,-.077]],.005,hair);
-    line(head,[[0,-.049,-.104],[s*.02,-.051,-.104],[s*.039,-.067,-.1]],.008,beard);
-    line(head,[[s*.076,-.011,-.026],[s*.07,-.068,-.048],
-      [s*.042,-.087,-.085],[0,-.1,-.09]],.015,beard);
-    ball(head,[s*.079,.031,-.012],[.014,.051,.046],hair);
+  const skull=loft('y',[
+    [-.126,.005,.006,-.07],[-.114,.037,.041,-.058],[-.086,.066,.073,-.026],
+    [-.047,.076,.086,-.013],[-.013,.083,.09,-.011],[.037,.084,.095,-.003],
+    [.086,.076,.087,.001],[.113,.054,.063,.01],[.13,.008,.01,.01]
+  ],.86,84,5)
+  const p=skull.attributes.position,shade=[]
+  for(let i=0;i<p.count;i++){
+    const x=abs(p.getX(i)),y=p.getY(i),z=p.getZ(i)
+    const g=(a,b,w,h)=>Math.exp(-(((x-a)/w)**2+((y-b)/h)**2))
+    const socket=g(.034,.004,.022,.012)
+    const relief=.014*g(0,-.005,.01,.03)+.019*g(0,-.026,.015,.014)
+      +.01*g(.012,-.031,.009,.007)+.006*g(.046,-.019,.026,.019)
+      +.008*g(.031,.021,.026,.009)+.008*g(0,-.06,.029,.015)-.007*socket
+    if(z<-.04)p.setZ(i,z-relief)
+    const stubble=THREE.MathUtils.smoothstep(-y+.048*(x/.08)**2,.068,.088)
+    shade.push(1-.86*stubble-.43*socket-.24*g(.04,-.047,.017,.023))
+  }
+  skull.setAttribute('shade',new THREE.Float32BufferAttribute(shade,1))
+  skull.computeVertexNormals()
+  put(head,skull,skin)
+  ball(head,[0,.075,.013],[.099,.071,.114],hair,'fabric',20)
+  ball(head,[0,.021,.069],[.084,.091,.056],hair)
+  for(const s of sides){
+    const arc=(path,r,c)=>line(head,path.map(([x,y,z])=>[s*x,y,z]),r,c)
+    ball(head,[s*.081,-.021,.006],[.014,.029,.019],skin)
+    ball(head,[s*.09,-.021,.003],[.005,.016,.011],0x75372c)
+    ball(head,[s*.033,.004,-.089],[.016,.0058,.005],0xc6ae99)
+    ball(head,[s*.032,.004,-.094],[.005,.005,.002],hair)
+    ball(head,[s*.032+.001,.006,-.096],[.0012,.001,.001],chalk)
+    arc([[.017,.003,-.098],[.033,.009,-.093],[.049,.005,-.087]],.0016,beard)
+    arc([[.014,.021,-.104],[.038,.024,-.099],[.056,.018,-.082]],.0037,hair)
+    ball(head,[s*.011,-.036,-.112],[.004,.0019,.003],beard)
+    arc([[0,-.064,-.108],[.013,-.063,-.106],[.027,-.057,-.097]],.0034,0x7e3932)
+    arc([[0,-.054,-.109],[.012,-.052,-.107],[.026,-.055,-.101],[.034,-.064,-.09]],.0053,beard)
+    arc([[.078,.014,-.036],[.076,-.03,-.03],[.063,-.065,-.058],[.037,-.085,-.085],[0,-.094,-.093]],.008,beard)
+    ball(head,[s*.079,.031,-.012],[.014,.051,.046],hair)
   }
   for (let k=0;k<64;k++) {
     const a=k*2.4, r=.084*Math.sqrt((k+.5)/64);

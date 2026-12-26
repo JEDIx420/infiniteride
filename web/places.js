@@ -188,5 +188,16 @@ export function hospitality(scene,land,user,photo){
       })
     }
   }
+  animate.dispose=()=>{
+    for(const g of buildings.values())release(g)
+    buildings.clear()
+    const geos=new Set()
+    for(const g of [...templates.values(),...cast.values()])g.traverse(m=>{
+      if(m.geometry)geos.add(m.geometry)
+      if(m.material?.map?.isCanvasTexture){m.material.map.dispose();m.material.dispose()}
+    })
+    for(const g of geos)g.dispose()
+    templates.clear();cast.clear();lastStops=null
+  }
   return animate
 }

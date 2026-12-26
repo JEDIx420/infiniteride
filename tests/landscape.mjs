@@ -1,7 +1,8 @@
+import {hospitality} from '../web/places.js'
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../web/vendor/three.module.js';
-import {createLandscape, createRoads} from '../web/landscape.js';
+import {createLandscape, prepare, createRoads} from '../web/landscape.js';
 import {MAX_SPEED} from '../web/dynamics.js';
 
 const seed=247;
@@ -140,4 +141,50 @@ test('bridge deck and footpath support independent contact heights',()=>{
   assert.equal(down.surfaceId,'trail')
   assert.equal(up.surfaceId,'bridge')
   land.dispose()
+})
+
+test('shared inlet terrain, worker transfer, lighthouse trail and waterfall',()=>{
+  const scene=new THREE.Scene(),land=createLandscape(scene,247,2)
+  land.update(1296,12,1024,0)
+  assert.ok(scene.getObjectByName('Headland light'))
+  assert.ok(land.blocked(1296,12,.3)&&land.blocked(1344,12,.3))
+  for(let x=1348;x<=1413;x++)assert.ok(!land.blocked(x,12,.26))
+  land.update(-144,-852,-512,-1024)
+  assert.ok(scene.getObjectByName('Cascade')&&land.blocked(-144,-852,.26))
+  land.dispose()
+  assert.equal(scene.children.length,0)
+  for(const [i,j] of [[4,0],[-1,-3],[0,0]]){
+    const a=structuredClone(prepare(247,2,i,j)),b=prepare(247,2,i+1,j)
+    for(let k=0;k<49;k++)assert.ok(Math.abs(a.field.heights[49*k+48]-b.field.heights[49*k])<.002)
+  }
+})
+
+test('two fifty-tile returns reclaim landscape buffers',()=>{
+  const scene=new THREE.Scene(),land=createLandscape(scene,247),visit=hospitality(scene,land,{hour:7,places:{}})
+  const seen=new WeakSet(),laps=[]
+  let made=0,freed=0,peak=0
+  for(let k=0;k<=200;k++){
+    const z=-288*(50-Math.abs(k%100-50)),oz=Math.round(z/512)*512
+    for(let i=0;i<6;i++){land.update(0,z,0,oz);visit({x:0,z},0,oz,k,{})}
+    assert.equal(land.stats().tiles,25)
+    const geo=new Set();let bytes=0,meshes=0
+    scene.traverse(m=>{
+      if(!m.isMesh)return
+      meshes++
+      if(!geo.has(m.geometry)){
+        geo.add(m.geometry)
+        for(const a of [...Object.values(m.geometry.attributes),m.geometry.index])bytes+=a?.array.byteLength??0
+      }
+      bytes+=(m.instanceMatrix?.array.byteLength??0)+(m.instanceColor?.array.byteLength??0)
+      if(m.parent===scene||m.parent.name.startsWith('Plot ')){
+        const r=m.isInstancedMesh?m:m.geometry
+        if(!seen.has(r)){seen.add(r);made++;r.addEventListener('dispose',()=>freed++)}
+      }
+    })
+    peak=Math.max(peak,bytes)
+    if(!(k%100))laps.push([meshes,geo.size,bytes,made-freed])
+  }
+  assert.deepEqual(laps[1],laps[2]);visit.dispose();land.dispose()
+  console.log({laps,peak,made,freed});assert.equal(made,freed)
+  assert.equal(scene.children.length+land.stops().length+land.nearbyPaths().length,0)
 })

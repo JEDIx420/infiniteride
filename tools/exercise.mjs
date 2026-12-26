@@ -88,6 +88,27 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     await key('e');assert.equal((await state()).walking,true)
     return
   }
+  if(action==='landmarks'){
+    for(const [name,x,z,yaw,hour,fov] of [
+      ['beacon',1382,12,Math.PI/2,17.6,52],
+      ['forest',-101,-850,1.11,13,42],
+      ['lake',296,-333,-2.39,17.7,28],
+      ['town',-855,-32,0,16,41],
+      ['plateau',-1724,-20,0,16,46]
+    ]){
+      await page.evaluate(({x,z,yaw,hour,fov})=>{
+        const {user,w,app,s,mode}=rideQA
+        Object.assign(w,{x,z,yaw,height:undefined,surfaceId:'ground'})
+        Object.assign(user,{hour,weather:'clear'})
+        Object.assign(s,{walking:true,zoom:fov})
+        app.refresh(w,s)
+        mode('camera')
+        s.tilt=fov===52?.14:fov===28?-.16:-.045
+      },{x,z,yaw,hour,fov})
+      await delay(950);await snap(name)
+    }
+    return
+  }
   if(action==='regions'){
     const spots=await page.evaluate(()=>{
       const {land}=rideQA.app,points={}
@@ -126,7 +147,8 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
   await snap('arrival')
   if(mobile)await click('mount');else await key('e')
   assert.ok((await state()).walking)
-  await snap('parked')
+  await delay(430);await snap('transfer')
+  await delay(820);await snap('parked')
   await click('visit')
   await snap('counter')
   await click('work')
