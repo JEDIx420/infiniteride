@@ -1,5 +1,6 @@
 import { setup } from './scene.js'
-import { createBike, stepBike, steeringInput, STEP } from './dynamics.js'
+import { mountainStart } from './landscape.js'
+import { createBike, stepBike, steeringInput, bendSpeed, STEP } from './dynamics.js'
 import { openStorage, reconcile, frameKey, profile, save, Discoveries, sell, work, remember, settle, advance, tripKey, mapKey, checked, trips, newTrip } from './journal.js'
 import { archive,restore } from './archive.js'
 import { weather } from './atmosphere.js'
@@ -15,6 +16,8 @@ const dist=(a,c)=>Math.hypot(a.x-c.x,a.z-c.z),clamp=(n,l,h)=>Math.max(l,Math.min
 const stamp=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
 const clock=h=>[Math.floor(h),Math.floor(h*60)%60].map(n=>String(n).padStart(2,'0')).join(':')
 const scene=$('scene'),keys=new Set(),held=new Map(),presses=new Set(),audio=new Soundscape(),tempPhotos=new Map()
+const pad={index:-1,ready:false,buttons:0,turn:0,gas:0,brake:0,reverse:false}
+let bend=null,bendCheck=0
 let app,near,alertTime,lossShown=false,last=performance.now(),accumulator=0,time=0,hintsUntil=0,dragging=null
 let savedUrl='',capture=false,activityId='',wageStart=0,lastWork=0,finishAt=0,leaving=false,lost=false
 let active=!document.hidden&&!$('game').hidden,lastSave=0,lastHud=0,sequence=0,recording=false,trace=[]
@@ -60,6 +63,7 @@ function persist(){
 }
 function resetInput(){
   keys.clear();held.clear();presses.clear();dragging=null;accumulator=0;centerSteering()
+  clearPad()
   for(const button of document.querySelectorAll('.held'))button.classList.remove('held')
   s.stride=0;s.braking=false;s.cruise=0
 }
@@ -73,6 +77,7 @@ function mode(next){
   if(next==='guitar'||next==='work'||next==='camera')$('toast').classList.remove('on')
   const roam=next==='roam'
   hide('intro',next!=='intro');hide('dash',!roam||s.walking);hide('foot',!roam||!s.walking)
+  hide('corner')
   for(const id of ['tools','move','actions','prompt'])hide(id,!roam)
   hide('finder',next!=='camera');hide('guitar');hide('unpacking',next!=='guitar');hide('warning')
   hide('session',!['work','break'].includes(next))
@@ -118,16 +123,22 @@ function pause(){
   persist()
   panel('pause',money(user.cash)+'  ·  '+km(user.km),'Take a break',`
     <div class="row"><span>Fuel  ${Math.ceil(user.fuel)}%</span><span>${user.shots.length} photos · ${user.gigs} sets</span></div>
-    <p>Hold Gas to accelerate. Slide the steering pad to lean, then release to straighten. Tap Cruise to hold your current speed. Brake cancels it. Stop and tap Park to get off.</p>
-    <p>Drag the view to look around. Tap the map for explored roads. On foot, try the camera or guitar and walk up to a café.</p>
+    <p>${document.body.classList.contains('touch')?'Hold Gas and slide the steering pad. Drag from Gas to Brake to slow down. Tap Park at a stop.':'W accelerates, A and D steer, Space brakes and S reverses. Use E to park or mount, M for the map and R for cruise. Arrow keys also work.'}</p>
+    <p>Use V or the visor below Pause for a rider’s-eye view. Drag to look around. Cruise holds your speed until you brake. Corner speed assist slows you for mountain hairpins.</p>
     <button class="primary" id="resume">Resume</button>
+    <button id="pass">Mountain pass${user.generator<3?' · separate trip':''} ↗</button>
     ${s.walking?'':'<button id="road">Return to the nearest road</button>'}
     <button id="photos">Photo journal</button>
     <button id="notes">People &amp; places</button>
     <button id="settings">Controls, sound &amp; graphics</button>
     <button id="trips">Saved journeys</button>
+    <a href="./web/CREDITS.md" target="_blank" rel="noopener">Model and texture credits</a>
+    <small id="modelCredit"><a href="https://sketchfab.com/3d-models/yamaha-r1m-cc5e33e96a6241afa88ec00cd6867b80" target="_blank" rel="noopener">Yamaha R1M</a> by <a href="https://sketchfab.com/shindedhirendra780" target="_blank" rel="noopener">shindedhirendra780</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · adapted</small>
+    <button id="pauseInstall">Install game for offline play</button>
     ${s.walking?'<button id="recover">Return to the motorcycle</button>':''}`)
   $('resume').onclick=back
+  $('pass').onclick=mountain
+  $('pauseInstall').onclick=()=>$('install').click()
   if($('road'))$('road').onclick=()=>{
     // Resolve the nearest unblocked asphalt centre line in absolute metres,
     // keeping the direction of travel. Recovery never earns distance or fuel.
@@ -140,9 +151,7 @@ function pause(){
       nearest=d;target={x,z,yaw}
     }
     if(!target)return notify('No clear road nearby')
-    Object.assign(b,createBike(),target,{height:undefined,surfaceId:undefined,frontHeight:undefined,rearHeight:undefined,frontSurfaceId:undefined,rearSurfaceId:undefined})
-    Object.assign(prevB,b)
-    app.refresh(b,s,time);back()
+    relocate(target);back()
   }
   $('settings').onclick=settings
   $('trips').onclick=journeys
@@ -158,6 +167,32 @@ function pause(){
   }
   if($('recover'))$('recover').onclick=()=>{s.walking=false;app.refresh(b,s,time);back()}
 }
+function relocate(target){
+  Object.assign(b,createBike(),{height:undefined,surfaceId:undefined,frontHeight:undefined,rearHeight:undefined,frontSurfaceId:undefined,rearSurfaceId:undefined},target)
+  Object.assign(w,{x:b.x,z:b.z,yaw:b.yaw,height:b.height,surfaceId:b.surfaceId})
+  Object.assign(prevB,b);Object.assign(prevW,w)
+  s.walking=false;s.visor=false;s.bootSide=-1;s.stage=null;s.change=null;s.shelter=0
+  bend=null;bendCheck=0
+  resetInput()
+  app.refresh(b,s,time)
+  s.region=app.land.region(b.x,b.z)
+  if(recording)trace.push({bike:{...b},tick:sequence})
+}
+async function mountain(){
+  if(!active||lost||!app||leaving||$('mountain').disabled)return
+  if(user.generator<3){
+    // The old worlds have different roads. Keep those saves and map pages
+    // intact, then load the new terrain with a distinct journey key.
+    const trip=newTrip(Math.floor(Math.random()*2147483647),3)
+    if(trips().some(p=>p.world===trip.world))return mountain()
+    const start=mountainStart(trip.seed)
+    Object.assign(trip,start,{walk:{...start}})
+    for(const key of ['muted','quality','steering','roll','assist','reduced','leftHand','clock','shoulder','volume'])trip[key]=user[key]
+    return reload(trip,true)
+  }
+  relocate(mountainStart(user.seed))
+  begin();persist()
+}
 function settings(){
   const toggle=(k,l)=>'<label>'+l+'<input type="checkbox" id="'+k+'" '+(user[k]?'checked':'')+'></label>'
   const range=(k,l,min,max)=>'<label>'+l+'<input type="range" min="'+min+'" max="'+max+'" step=".05" id="'+k+'" value="'+user[k]+'"></label>'
@@ -170,6 +205,8 @@ function settings(){
     select('shoulder','Walking camera',{'1':'Right','-1':'Left'})+
     select('clockRate','Minutes per hour',{90:'1½',180:'3',360:'6',3600:'Real time'}).replace('value="'+user.clock+'"','value="'+user.clock+'" selected')+
     select('weather','Weather',{auto:'Local weather',clear:'Clear',mist:'Hill mist',rain:'Monsoon'})+
+    '<p>Keyboard · WASD or arrows to move, Shift to run, E to park or ride, F to visit, C for camera, G for guitar, M for map, Esc to pause.</p>'+
+    '<p>Gamepad · Left stick steers, right stick looks, RT accelerates, LT brakes and B reverses. X parks or mounts, A interacts, Y switches view or opens the camera on foot. LB opens the map, RB sets cruise, View opens guitar and Start pauses.</p>'+
     '<button id="done" class="primary">Done</button>')
   for(const field of $('content').querySelectorAll('input,select'))field.oninput=()=>{
     const k=field.id==='clockRate'?'clock':field.id
@@ -185,6 +222,15 @@ function download(blob,name){
   a.href=URL.createObjectURL(blob);a.download=name;a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
+async function reload(p,pass=false){
+  if(leaving)return
+  await persist()
+  if(tempPhotos.size||!await log.flush(true))return storageError()
+  if(!save(p))return storageError()
+  leaving=true
+  if(pass)try{sessionStorage.setItem('ride:pass',p.world)}catch{}
+  location.reload()
+}
 async function journeys(){
   const previous=trips().filter(p=>p.world!==user.world)
   panel('trips',user.world,'Saved journeys',`
@@ -195,13 +241,6 @@ async function journeys(){
     <button id="new">Start a separate trip</button>
     ${previous.map((p,i)=>'<button data-trip="'+i+'">Resume '+p.world+' · '+km(p.km)+'</button>').join('')}
     <button id="trace">${recording?'Download input recording':'Record ride inputs'}</button>`)
-  const reload=async p=>{
-    if(leaving)return
-    await persist()
-    if(tempPhotos.size||!await log.flush(true))return storageError()
-    if(!save(p))return storageError()
-    leaving=true;location.reload()
-  }
   $('new').onclick=()=>reload(newTrip(Math.floor(Math.random()*2147483647)))
   for(const el of $('content').querySelectorAll('[data-trip]'))el.onclick=()=>reload(previous[el.dataset.trip])
   $('export').onclick=async()=>{
@@ -261,7 +300,7 @@ function mount(){
     const spot=spots.find(p=>!app.blocked(p.x,p.z,.32)&&Math.abs(app.height(p)-app.height(b))<.72)
     if(!spot)return notify('Find more space to park')
     s.bootSide=spot===spots[1]?1:-1
-    Object.assign(w,spot);s.walking=true
+    Object.assign(w,spot);s.walking=true;s.visor=false
     b.speed=b.lean=b.rollRate=b.bar=b.throttle=b.steer=0
   }
   audio.effect?.('zip');back()
@@ -396,7 +435,8 @@ function hud(){
   const walking=s.walking,atDoor=walking&&near&&dist(p,near)<9 && s.change==null
   s.shelter=atDoor&&local(near,w.x,w.z)[1]<-1.3?1:0
   $('region').textContent=near?names(near):(s.region||'Western Ghats')
-  $('clock').textContent=clock(user.hour)+'  ·  '+km(user.km)
+  const reading=s.region==='Mountain pass'?'▲ '+Math.round(app.height(p))+' m':km(user.km)
+  $('clock').textContent=clock(user.hour)+'  ·  '+reading
   $('speed').textContent=Math.round(Math.abs(b.speed)*3.6)
   preview($('mini'),p,b,walking,app.land,log,app.visible)
   $('bank').style.transform='rotate('+(-b.lean)+'rad)'
@@ -412,21 +452,41 @@ function hud(){
   $('cruise').textContent=s.cruise?'Hold '+Math.round(s.cruise*3.6):'Cruise'
   $('cruise').setAttribute('aria-pressed',!!s.cruise)
   hide('warning',walking||user.fuel>=12)
+  const upcoming=!walking&&bend&&bend.distance<110&&b.speed>1
+  hide('corner',!upcoming)
+  if(upcoming)$('corner').textContent=(bend.radius>35?'Bend':'Hairpin')+(bend.distance>3?' in '+Math.ceil(bend.distance)+' m':'')+' · '+Math.round(bendSpeed(bend,s.wetness)*3.6)+' km/h'
   hide('visit',!atDoor)
   hide('music',!walking);hide('photo',!walking)
+  hide('visor',walking||s.change!=null)
+  $('visor').setAttribute('aria-pressed',!!s.visor)
+  $('visor').title=s.visor?'Chase view (V)':'Rider’s-eye view (V)'
   document.body.classList.toggle('cruising',!walking&&time>hintsUntil&&b.speed>2)
   if(atDoor)$('visit').textContent='Visit '+names(near)+'  ↗'
-  $('prompt').textContent=atDoor||time>hintsUntil||s.change!=null||b.speed>2?'':walking?'Drag to look around':'Slide to steer  ·  Hold Gas to ride'
+  const touch=document.body.classList.contains('touch')
+  document.body.classList.toggle('controller',pad.index>=0)
+  const tip=pad.index>=0?(walking?'Left stick steers   ·   RT walks   ·   Y camera':'RT Gas   ·   LT Brake   ·   Left stick to steer'):
+    touch?(walking?'Drag to look around':'Slide to steer  ·  Hold Gas to ride'):
+    walking?'WASD Walk   ·   G Guitar   ·   C Camera   ·   F Visit':'W Gas   ·   A D Steer   ·   Space Brake   ·   S Reverse'
+  $('prompt').textContent=atDoor||time>hintsUntil||s.change!=null||b.speed>2?'':tip
 }
 function begin(){
-  if(!active||!app||lost)return
+  if(!active||!app||lost||$('start').disabled)return
   audio.start(user.muted)
   mode('roam');log.observe(here().x,here().z)
 }
 $('start').onclick=begin
+$('mountain').onclick=mountain
+function changeView(){
+  if(!active||s.walking||s.change!=null||s.mode!=='roam')return
+  s.visor=!s.visor;s.orbit=s.tilt=0;dragging=null
+  $('visor').blur()
+  hud()
+}
+$('visor').onclick=changeView
 $('cruise').onclick=()=>{
   if(!active||s.walking||s.mode!=='roam'||b.speed<5.55||s.braking||!b.asphalt)return
   s.cruise=s.cruise?0:b.speed
+  $('cruise').blur()
   hud()
 }
 $('finish').onclick=$('close').onclick=$('putaway').onclick=$('pack').onclick=back
@@ -442,7 +502,7 @@ $('darker').onclick=()=>ev(-.5)
 $('overlay').onclick=e=>{if(e.target===$('overlay'))back()}
 addEventListener('keydown',e=>{
   const code=e.code
-  if(!active||e.metaKey||e.altKey||e.ctrlKey||!app)return
+  if(!active||e.metaKey||e.altKey||e.ctrlKey||!app||$('installCopy').open)return
   if(code==='Escape'){
     if(!e.repeat){if(s.mode==='roam')pause();else back()}
     return
@@ -472,10 +532,97 @@ addEventListener('keydown',e=>{
   }
   if(s.mode==='map'&&code==='KeyM'){back();return}
   if(s.mode!=='roam')return
-  const action=({KeyE:mount,KeyG:perform,KeyC:camera,KeyM:map,KeyF:interact,KeyP:pause})[code]
+  const action=({KeyE:mount,KeyG:perform,KeyC:camera,KeyM:map,KeyF:interact,KeyP:pause,KeyV:changeView,KeyR:$('cruise').onclick})[code]
   if(action)action();else keys.add(code)
 })
 addEventListener('keyup',e=>keys.delete(e.code))
+function unlockSound(){
+  if(active&&audio.ctx&&audio.ctx.state!=='running')audio.ctx.resume().catch(()=>{})
+}
+addEventListener('pointerdown',unlockSound)
+addEventListener('keydown',unlockSound)
+
+// Standard mapping only. On focus or mode changes wait for neutral so a
+// trigger held through a menu, tab switch or disconnection cannot start a ride.
+function clearPad(){
+  pad.ready=false;pad.buttons=0;pad.turn=pad.gas=pad.brake=0;pad.reverse=false
+}
+function pollPad(dt){
+  if(!navigator.getGamepads||pad.denied)return
+  let input
+  try{input=Array.from(navigator.getGamepads()).find(p=>p?.connected&&p.mapping==='standard')}
+  catch{pad.denied=true;clearPad();return}
+  if(!input||$('installCopy').open){
+    if(pad.index!==-1){clearPad();pad.index=-1}
+    return
+  }
+  if(pad.index!==input.index){clearPad();pad.index=input.index;pad.ready=s.mode==='intro'}
+  const axis=i=>{
+    const v=input.axes[i]||0
+    return Math.sign(v)*clamp((Math.abs(v)-.11)/.89,0,1)
+  }
+  const held=i=>input.buttons[i]?.pressed
+  const trigger=i=>clamp(((input.buttons[i]?.value||0)-.05)/.95,0,1)
+  let mask=0
+  for(let i=0;i<16;i++)if(held(i))mask|=1<<i
+  const pressed=i=>mask&~pad.buttons&(1<<i)
+  if(!pad.ready){
+    pad.ready=!mask&&!trigger(6)&&!trigger(7)&&!axis(0)&&!axis(1)
+    pad.buttons=0
+    return
+  }
+  const handle=()=>{
+    if(s.mode==='intro'){
+      if(pressed(0)||pressed(9))begin()
+      else if(pressed(3))mountain()
+      return
+    }
+    if(pressed(9))return s.mode==='roam'?pause():back()
+    if(s.mode==='roam'){
+      if(pressed(2))return mount()
+      if(pressed(3))return s.walking?camera():changeView()
+      if(pressed(0))return interact()
+      if(pressed(4))return map()
+      if(pressed(5))return $('cruise').click()
+      if(pressed(8))return perform()
+    }else if(pressed(1))return back()
+    else if(s.mode==='map'&&pressed(4))return back()
+    else if(s.mode==='camera'){
+      if(pressed(0))return shutter()
+      if(pressed(3))return back()
+      if(pressed(4)||pressed(5))zoom(pressed(4)?5:-5)
+    }else if(s.mode==='guitar'){
+      if(pressed(8))return back()
+      if(!$('guitar').hidden){
+        if(pressed(0)||pressed(12)||pressed(13))instrument.key(pressed(12)?'ArrowUp':'ArrowDown')
+        const shapes=[...$('chords').children],index=shapes.findIndex(b=>b.classList.contains('current'))
+        if(pressed(14)||pressed(15))shapes[(index+(pressed(14)?-1:1)+shapes.length)%shapes.length].click()
+      }
+    }else if(!$('overlay').hidden){
+      const items=[...$('panel').querySelectorAll('button:enabled,input:enabled,select:enabled,a[href]')].filter(el=>el.getClientRects().length)
+      const index=items.indexOf(document.activeElement)
+      if(pressed(12)||pressed(13))items[(index+(pressed(12)?-1:1)+items.length)%items.length]?.focus()
+      const field=items[index]
+      if(field&&(pressed(14)||pressed(15))){
+        const delta=pressed(14)?-1:1
+        if(field.type==='range')field.stepUp(delta)
+        else if(field.tagName==='SELECT')field.selectedIndex=clamp(field.selectedIndex+delta,0,field.options.length-1)
+        else if(field.type==='checkbox')field.checked=delta>0
+        field.dispatchEvent(new Event('input'))
+      }
+      if(pressed(0))items[index]?.click()
+    }
+  }
+  handle();pad.buttons=mask
+  if(!pad.ready||!['roam','camera'].includes(s.mode))return
+  pad.turn=held(14)?1:held(15)?-1:-axis(0)
+  pad.gas=held(12)?1:Math.max(trigger(7),s.walking?-axis(1):0)
+  pad.brake=trigger(6);pad.reverse=held(1)||held(13)||s.walking&&axis(1)>.15
+  if(!dragging){
+    s.orbit+=axis(2)*dt*2.2
+    s.tilt=clamp(s.tilt+axis(3)*dt*1.2,-1.28,s.mode==='camera'?1.28:2.3)
+  }
+}
 const rail=$('steer')
 let finger=null,stick=0
 function moveSteering(raw){
@@ -489,7 +636,8 @@ function centerSteering(){
 function steer(e){
   if(e.pointerId!==finger)return
   const r=rail.getBoundingClientRect()
-  moveSteering((r.left+r.width*.5-e.clientX)/(r.width*.34))
+  if(e.clientY<r.top-r.height*.75||e.clientY>r.bottom+r.height*.75)return moveSteering(0)
+  moveSteering((r.left+r.width*.5-e.clientX)/(r.width*.30))
 }
 rail.onpointerdown=e=>{
   if(finger!=null||!active||s.mode!=='roam')return
@@ -563,14 +711,20 @@ scene.addEventListener('webglcontextlost',e=>{e.preventDefault();suspend();lost=
 scene.addEventListener('webglcontextrestored',()=>{lost=false;app.resize();resume();notify('Graphics restored')})
 const down=(...codes)=>codes.some(k=>keys.has(k)||[...held.values()].includes(k))
 const prevB={},prevW={},visualBike={},visualWalk={}
+let heldTurn=0
 function physics(dt){
   if(s.change!=null){
     if(time-s.change<1.22)return
     s.change=null
     if(s.playNext){const stage=s.playNext;s.playNext=null;perform(stage===true?null:stage);return}
   }
-  const turn=finger!=null?steeringInput(stick,user.steering):(+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight'))
-  const forward=down('KeyW','ArrowUp'),reverse=down('KeyS','ArrowDown')
+  const keyTurn=+down('KeyA','ArrowLeft')-down('KeyD','ArrowRight')
+  heldTurn=keyTurn?keyTurn*Math.min(.24,(keyTurn*heldTurn>0?Math.abs(heldTurn):0)+dt):0
+  // A light sensitivity setting makes taps gentler. A sustained key still
+  // reaches full lock so the tightest bends remain accessible.
+  const keyboard=keyTurn*clamp(user.steering+Math.abs(heldTurn)*2.5,.4,1)
+  const turn=finger!=null?steeringInput(stick,user.steering):keyboard||steeringInput(pad.turn,user.steering)
+  const forward=down('KeyW','ArrowUp')?1:pad.gas,reverse=down('KeyS','ArrowDown')||pad.reverse
   if(s.mode==='camera'){
     s.orbit+=turn*dt*1.2;s.tilt=clamp(s.tilt+(+forward-+reverse)*dt,-1.28,1.28)
   }
@@ -578,7 +732,7 @@ function physics(dt){
   if(s.walking){
     Object.assign(prevW,w)
     w.yaw+=turn*2.24*dt
-    s.stride=(+forward-+reverse)*(down('ShiftLeft','ShiftRight')?4.4:2.15)
+    s.stride=(forward-Math.max(+reverse,pad.brake))*(down('ShiftLeft','ShiftRight')?4.4:2.15)
     const x=w.x-Math.sin(w.yaw)*s.stride*dt,z=w.z-Math.cos(w.yaw)*s.stride*dt
     if(!app.blocked(x,z,.26)&&Math.hypot(x-b.x,z-b.z)>.64){
       w.x=x;w.z=z
@@ -589,13 +743,18 @@ function physics(dt){
   }else{
     Object.assign(prevB,b)
     const {x,z}=b
-    s.braking=down('Space')||reverse
+    s.braking=down('Space')||reverse||pad.brake>0
     if(s.braking||!b.asphalt||b.speed<5.55)s.cruise=0
     // Cruise only controls longitudinal demand. Steering, grip and turn
     // assistance still go through the fixed-step model. Gas can override it.
     const gas=s.cruise&&!forward?clamp(.125+(s.cruise-b.speed)*.52+b.grade*1.4,0,1):+forward
     const drag=s.cruise&&!forward?clamp((b.speed-s.cruise-.6)*.38,0,.24):0
-    const controls={turn:finger!=null?turn:turn*user.steering,assist:+user.assist,throttle:gas,brake:down('Space')?1:drag,reverse,land:app.land,wetness:s.wetness}
+    if(time>=bendCheck){
+      bendCheck=time+.075
+      const next=app.land.passAhead?.(b.x,b.z,b.yaw,160)
+      bend=next?{radius:next.radius,distance:next.distance}:null
+    }else if(bend)bend.distance=Math.max(0,bend.distance-dt*b.speed)
+    const controls={turn,assist:+user.assist,throttle:gas,brake:down('Space')?1:Math.max(drag,pad.brake),reverse,land:app.land,wetness:s.wetness,bend}
     if(recording&&trace.length<216000)trace.push([sequence,controls.turn,controls.throttle,controls.brake,+reverse,s.wetness,controls.assist])
     sequence++
     stepBike(b,controls,dt)
@@ -620,6 +779,7 @@ function frame(now){
   const dt=Math.max(0,Math.min(.1,(now-last)/1000));last=now
   if(!document.hidden&&!lost&&active){
     time+=dt
+    pollPad(dt)
     if(s.mode==='work')bill(now)
     if(s.mode==='break'&&time>=finishAt)completeBreak()
     if(s.mode==='guitar'){advance(user,dt/user.clock);chordTransition(dt)}
@@ -641,6 +801,10 @@ function frame(now){
     if(!app.renderer.isSoftware||roaming||['camera','guitar','work','break'].includes(s.mode)||dragging||frame.mode!==s.mode||frame.size!==innerWidth+innerHeight){
       const t=accumulator/STEP
       app.draw(roaming?{...s,bike:s.walking?b:interpolated(visualBike,prevB,b,t),walk:s.walking?interpolated(visualWalk,prevW,w,t):w}:s,dt,time)
+      if(roaming&&s.visor&&!s.walking){
+        const speed=String(Math.round(Math.abs(visualBike.speed)*3.6))
+        if($('speed').textContent!==speed)$('speed').textContent=speed
+      }
     }
     frame.mode=s.mode;frame.size=innerWidth+innerHeight
   }
@@ -648,8 +812,28 @@ function frame(now){
 }
 try{
   flags();app=setup(scene,user,photo);app.draw(s,0,0)
+  // Keep the travel image over the scene until the main rider and motorcycle
+  // have reached the renderer. Storage denial or a stalled asset must not
+  // block the playable procedural fallback.
+  if(app.kit?.ready){
+    let timer
+    try{await Promise.race([app.kit.ready,new Promise(resolve=>{timer=setTimeout(resolve,12000)})])}
+    catch(error){console.warn('Using local model fallback',error)}
+    finally{clearTimeout(timer)}
+  }
+  last=await new Promise(resolve=>requestAnimationFrame(resolve))
+  app.draw(s,0,0)
+  document.body.classList.remove('loading')
   $('start').textContent=user.revision?'Continue journey':'Start riding'
   $('start').disabled=false
+  $('mountain').disabled=false
+  if(user.generator<3)$('mountain').title='Ride the mountain road in a separate journey. Your current trip is kept.'
+  try{
+    if(sessionStorage.getItem('ride:pass')===user.world){
+      sessionStorage.removeItem('ride:pass')
+      begin()
+    }
+  }catch{}
   if(app.renderer.isSoftware)$('error').textContent='CPU preview · Enable WebGL 2 for full detail.'
   requestAnimationFrame(frame)
 }catch(error){

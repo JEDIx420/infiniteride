@@ -305,6 +305,11 @@ export function pack(records){
 
 export function createVegetation(random) {
   const atlas=makeAtlas(random);
+  let scanned,disposed=false;
+  const load=typeof document!=='undefined'
+  if(load)import('./grove.js').then(m=>m.grove()).then(data=>{
+    if(disposed)data.dispose();else scanned=data
+  }).catch(e=>console.warn('Using procedural grove',e));
   const material=new THREE.MeshLambertMaterial({map:atlas,vertexColors:true,side:THREE.DoubleSide,alphaTest:.28});
   material.onBeforeCompile=s=>{
     s.fragmentShader=s.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal*=faceDirection;');
@@ -340,11 +345,11 @@ export function createVegetation(random) {
     for(const [type,records] of Object.entries(plants)){
       if(!records.length)continue;
       const data=ArrayBuffer.isView(records)?records:pack(records);
-      const makeBatch=(geo,far)=>{
+      const makeBatch=(geo,far,tier=far?2:0)=>{
         const batch=new THREE.InstancedMesh(geo,material,data.length/10);
         batch.name=type;
         batch.receiveShadow=true;
-        batch.userData.plant={data,far,tree:!!distant[type],edge:type==='marker'||type==='chevron'};
+        batch.userData.plant={data,far,tier,tree:!!distant[type],edge:type==='marker'||type==='chevron'};
         batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         batch.setColorAt(0,tint);
         batch.instanceColor.setUsage(THREE.DynamicDrawUsage);
@@ -352,6 +357,7 @@ export function createVegetation(random) {
         group.add(batch);
       };
       makeBatch(detail[type],false);
+      if(load&&['shade','eucalyptus','stone','tea','fern'].includes(type))makeBatch(detail[type],false,1);
       if(distant[type]){
         makeBatch(distant[type],true);
         for(let i=0;i<data.length;i+=10)trunks.push([cx+data[i],cz+data[i+2],data[i+4]*.181]);
@@ -365,8 +371,21 @@ export function createVegetation(random) {
     const state=batch.userData.plant;
     const {tree,data,far,edge}=state;
     const split=eco?56:83;
-    const limit=tree?(far?(eco?271:352):split):ranges[batch.name]*(eco?.72:1);
-    const step=edge||tree?9:5;
+    const source=scanned?.shapes[batch.name+state.tier];
+    let limit=tree?(far?(eco?271:352):split):ranges[batch.name]*(eco?.72:1);
+    let inner=far?split:0
+    if(source){
+      if(batch.geometry!==source){
+        batch.geometry=source;batch.material=scanned.materials[batch.name]
+        if(tree)batch.customDepthMaterial=scanned.depth
+        state.u=undefined
+      }
+      const close=tree?(eco?21:36):batch.name==='tea'?(eco?22:42):(eco?8:17)
+      const mid=tree?(eco?86:138):limit
+      inner=[0,close,mid][state.tier]
+      limit=[close,mid,limit][state.tier]
+    }else if(state.tier===1){batch.visible=false;return}
+    const step=edge?9:tree?6:5;
     const u=Math.round(x/step)*step,v=Math.round(z/step)*step;
     if((edge?route:near)>limit+step){batch.visible=false;return;}
     if(state.u===u&&state.v===v&&state.eco===eco){batch.visible=!!batch.count;return;}
@@ -374,10 +393,17 @@ export function createVegetation(random) {
     let count=0;
     for(let i=0;i<data.length;i+=10){
       const d=(data[i]-u)**2+(data[i+2]-v)**2;
-      if(d>limit*limit||far&&d<=split*split)continue;
+      if(d>limit*limit||inner&&d<=inner*inner)continue;
       transform.position.set(data[i],data[i+1],data[i+2]);
       transform.rotation.y=data[i+3];
       transform.scale.set(data[i+4],data[i+5],data[i+6]);
+      if(source&&tree){
+        // Variation is anchored to each tree, even as the origin or LOD moves.
+        const angle=data[i+3]
+        transform.scale.x*=.93+.17*Math.cos(angle*3.7)
+        transform.scale.z*=1.01+.19*Math.sin(angle*2.8)
+        transform.scale.y*=1.065+.19*Math.sin(angle*7.2)
+      }
       transform.updateMatrix();
       batch.setMatrixAt(count,transform.matrix);
       batch.setColorAt(count++,tint.fromArray(data,i+7));
@@ -394,6 +420,6 @@ export function createVegetation(random) {
   }
   return {populate,update,dispose(){
     for(const geometry of [...Object.values(detail),...Object.values(distant)])geometry.dispose();
-    atlas.dispose();material.dispose();
+    disposed=true;scanned?.dispose();atlas.dispose();material.dispose();
   }};
 }

@@ -9,7 +9,7 @@ export function indexKit(model,scene){
   scene.traverse(o=>{
     if(o===scene)return
     const id=o.userData.part,part=parts[id]
-    if(!part||seen.has(id)||!!o.isMesh!==!!part.isMesh)throw Error('Tourer hierarchy mismatch')
+    if(!part||seen.has(id)||!!o.isMesh!==(!!part.isMesh&&!model.fallback.has(part)))throw Error('Tourer hierarchy mismatch')
     seen.add(id)
     if(!o.isMesh)return
     const {normal,position,color}=o.geometry.attributes
@@ -43,7 +43,7 @@ export function productionKit(model){
   const body=model.rider.getObjectByName('Balance')
   let near,far,previous='tourer',arms=[]
   // At speed, retain the silhouette, seams, lamps and luggage closest to the camera.
-  const hero=/^Frame . (Woven textile|Tail lamp)|^Full face helmet|^Quilted cover|^Guitar case|^Jacket|^Case ties|^Rear wheel . Woven/
+  const hero=/^Rear plate|^Luggage |^Frame . (Woven textile|Tail lamp)|^Full face helmet|^Quilted cover|^Guitar case|^Jacket|^Case ties|^Rear wheel . Woven/
   const kit={detail:'procedural',clips:[],update(distance,riding=false){
     if(!near)return
     const away=!!far&&distance>(previous==='distant'?18:23)
@@ -62,6 +62,11 @@ export function productionKit(model){
   kit.ready=(async()=>{
     const {GLTFLoader}=await import('./vendor/GLTFLoader.js')
     const loader=new GLTFLoader()
+    // Isolate the optional WebAssembly decoder from the rider rig. A missing
+    // module or unsupported browser keeps the original motorcycle visible.
+    const motor=import('./vendor/meshopt_decoder.module.js').then(({MeshoptDecoder})=>
+      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(asset('pass'))
+    ).catch(e=>{kit.motorError=e.message})
     const main=await loader.loadAsync(asset('tourer'))
     near=indexKit(model,main.scene)
     kit.clips=main.animations.map(clip=>clip.name)
@@ -76,6 +81,11 @@ export function productionKit(model){
     arms=[fitArm(body,left.scene,'Left'),fitArm(body,right.scene,'Right')]
     body.add(left.scene,right.scene)
     kit.skin=true
+    const bodywork=await motor
+    if(bodywork){
+      const {mountSport}=await import('./motorcycle.js')
+      kit.motor=mountSport(model,bodywork)
+    }
     return true
   })().catch(e=>{kit.error=e.message;console.warn('Detail unavailable',e);return false})
   return kit

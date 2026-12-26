@@ -3,6 +3,7 @@ import {lots,occupied,buildDistrict,localService} from './districts.js'
 import {tickWater,surfaceMaterial,ferry} from './water.js'
 import {inlets,sculpt,reserved,coastKit} from './inlets.js'
 import { createVegetation } from './vegetation.js';
+import {pass,passReserve,portal,passTile,passRegion,inRange,massif,ridgeWeight,hitsRail,paving,gneiss} from './mountain.js';
 
 // Horizontal coordinates are absolute JS numbers until writing a tile-local vertex.
 // Only the scene transform is rebased. Curves, IDs and save coordinates never move.
@@ -44,7 +45,7 @@ function texture(width,height,pixel){
   return map;
 }
 
-function materials(seed){
+function materials(seed,version){
   const random=randomSource(seed);
   // A 9.1 m cross section. Variations in the hard shoulders, aggregate, tyre
   // tracks and worn line paint are in one repeating texture, including dashes.
@@ -79,6 +80,8 @@ function materials(seed){
   });
   const road=new THREE.MeshStandardMaterial({map:asphalt,roughness:0.73,side:THREE.DoubleSide,vertexColors:true});
   const ground=new THREE.MeshLambertMaterial({map:soil,vertexColors:true});
+  const rock=version===3?gneiss(texture,randomSource(seed^718)):null
+  const cliff={ledge:{value:rock},fracture:{value:rock},survey:{value:0}}
   // Each vertex carries its nearest foundation's signed local coordinates.
   // A soft contact edge stays attached to slopes even with shadows disabled.
   ground.onBeforeCompile=shader=>{
@@ -89,6 +92,44 @@ function materials(seed){
         float outside = length(max(abs(vApron.xy)-vec2(5.22,3.56),vec2(0.)));
         float shade = .52*(1.-smoothstep(.04,.75,outside))+.26*(1.-smoothstep(.2,2.7,outside));
         diffuseColor.rgb *= 1.-smoothstep(.96,1.,vApron.z)*shade;`)
+    if(rock){
+      shader.uniforms.stone={value:rock}
+      Object.assign(shader.uniforms,cliff)
+      shader.vertexShader='varying vec4 bed;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\nbed=vec4(position.xyz,normal.y);')
+      shader.fragmentShader='uniform sampler2D stone, ledge, fracture; uniform float survey; varying vec4 bed;\n'+shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>
+          vec2 faultUV=vec2(bed.x-bed.z,bed.y)/32.;
+          vec3 crust=texture2D(stone,faultUV).rgb;
+          vec2 faceUV=vec2(bed.x+bed.z,bed.y+.125*bed.z)/8.+crust.rg*.061;
+          vec3 stoneColor=texture2D(stone,faceUV).rgb;
+          vec3 talus=texture2D(stone,vec2(bed.z-bed.x,bed.y-bed.x*.125)/3.).rgb;
+          float wall=1.-smoothstep(.54,.87,bed.w-.63*(crust.g-.15)-.27*(talus.r-.15));
+          vec3 rockTint=(.35+crust*1.9+talus*2.1)*stoneColor;
+          // Each projection repeats an integral number of times across a
+          // 288 m tile. Mix along the ridge to avoid pinching oblique walls.
+          vec3 fractureN=vec3(0.);
+          if(survey>.5){
+            vec2 folded=(crust.rg-.15)*vec2(.27,.13);
+            vec2 cutA=vec2(bed.x,bed.y+.125*bed.x)/6.+folded;
+            vec2 cutB=vec2(bed.z,bed.y-.125*bed.z)/6.+folded;
+            vec3 axis=abs(cross(dFdx(bed.xyz),dFdy(bed.xyz)));
+            float crossFade=smoothstep(.18,.82,axis.x/(axis.x+axis.z+.000001));
+            vec3 tintA=texture2D(ledge,cutA).rgb;
+            vec3 tintB=texture2D(ledge,cutB).rgb;
+            vec3 rockScan=mix(tintA,tintB,crossFade);
+            rockTint=rockScan*vec3(.81,.93,1.02)*(.49+crust*2.0+talus*1.4+stoneColor*.86);
+            vec2 a=texture2D(fracture,cutA).xy*2.-1.;
+            vec2 b=texture2D(fracture,cutB).xy*2.-1.;
+            fractureN=mix(vec3(a,0.),vec3(0.,b.y,b.x),crossFade);
+          }
+          diffuseColor.rgb=mix(diffuseColor.rgb,rockTint,wall);`)
+      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
+        #include <normal_fragment_maps>
+        float relief=stoneColor.g+.42*talus.g;
+        vec3 groove=vec3(dFdx(relief),dFdy(relief),0.);
+        normal=normalize(normal+wall*(groove*.47+mat3(viewMatrix)*fractureN*.63));`)
+    }
   }
   const pores=texture(256,256,(u,v,b,i)=>{
     const w=TAU*(5*u+v),l=TAU*(2*v+u)
@@ -100,25 +141,32 @@ function materials(seed){
   let release,retired=false
   if(typeof document!=='undefined'){
     import('./surfaces.js').then(({enrich})=>{
-      if(!retired)release=enrich(road,ground)
+      if(!retired)release=enrich(road,ground,rock?cliff:null)
     }).catch(()=>{}) // The procedural aggregate is also the offline material.
   }
-  return {road,ground,dispose(){retired=true;release?.();pores.dispose();road.dispose();ground.dispose();asphalt.dispose();soil.dispose();}};
+  const steel=new THREE.MeshStandardMaterial({color:0x8d9497,vertexColors:true,side:THREE.DoubleSide,metalness:.32,roughness:.68})
+  return {road,ground,steel,dispose(){retired=true;release?.();rock?.dispose();steel.dispose();pores.dispose();road.dispose();ground.dispose();asphalt.dispose();soil.dispose();}};
 }
 
 // Every junction owns the south link and optionally the east link. All valleys
 // have a through route. At least one connection across each pair every three rows.
 export function createRoads(worldSeed,version=2) {
+  const mountain=version===3?pass(grade):null
   const seed=Number.isFinite(worldSeed)?worldSeed|0:
     [...String(worldSeed)].reduce((n,char)=>Math.imul(n,31)+char.codePointAt(0)|0,7);
   const unit=(i,j,ch)=>hash(seed,i,j,ch)/4294967296;
   const jitter=(i,j,ch)=>unit(i,j,ch)*2-1;
-  const hasEast=(i,j)=>(version===2&&j===0)||(j===0 && (i===0 || i===-1)) || (j+i)%3===0 || unit(i,j,11)<0.39;
+  const hasEast=(i,j)=>{
+    if(mountain&&passReserve(i,j,true))return false
+    if(mountain&&i>=-5&&i<5&&portal(0,j))return true
+    return version>=2&&j===0||j===0&&(i===0||i===-1)||(j+i)%3===0||unit(i,j,11)<.39
+  }
   const junction=(i,j)=>{
-    const fixed=i===0 && (j===0 || j===1);
-    return [i*SIZE+(fixed?0:(version===2?42:23)*jitter(i,j,10)),j*SIZE+FIRST+(fixed?0:(version===2?40:24)*jitter(i,j,9))];
+    const fixed=i===0&&(j===0||j===1||mountain&&portal(i,j));
+    return [i*SIZE+(fixed?0:(version>=2?42:23)*jitter(i,j,10)),j*SIZE+FIRST+(fixed?0:(version>=2?40:24)*jitter(i,j,9))];
   };
   function edge(i,j,east) {
+    if(mountain&&!east&&passReserve(i,j,false))return i?null:mountain.link(j)
     if(east && !hasEast(i,j)) return null;
     const start=junction(i,j), end=junction(i+(east?1:0),j+(east?0:1));
     const axis=east?0:1, cross=1-axis;
@@ -128,8 +176,8 @@ export function createRoads(worldSeed,version=2) {
     for(let n=0;n<=STEPS;n++) {
       const t=n/STEPS, wave=Math.sin(Math.PI*t)**2, along=offset+length*t;
       let across=start[cross]+(end[cross]-start[cross])*smooth(t)+wave*(bend+sway*Math.sin(TAU*t));
-      if(version===2&&i===0&&j===-1&&!east)across+=56*wave*Math.sin(TAU*t);
-      if(version===2&&Math.abs(across-(east?j*SIZE+FIRST:i*SIZE))>66){
+      if(version>=2&&i===0&&j===-1&&!east)across+=56*wave*Math.sin(TAU*t);
+      if(version>=2&&Math.abs(across-(east?j*SIZE+FIRST:i*SIZE))>66){
         const base=east?j*SIZE+FIRST:i*SIZE;
         across=base+Math.sign(across-base)*(66+9*Math.tanh((Math.abs(across-base)-66)/9))
       }
@@ -146,30 +194,33 @@ export function createRoads(worldSeed,version=2) {
       endCross:east || hasEast(i,j+1)||hasEast(i-1,j+1)};
   }
   function stop(i,j,link) {
+    if(!link||link.pass)return null
     const intro=i===0 && j===0;
-    const special=version===2&&({'0:-1':'view','-1:0':'coffee','1:0':'fuel','0:1':'lodge','1:-1':'view'})[key(i,j)];
+    const special=version>=2&&({'0:-1':'view','-1:0':'coffee','1:0':'fuel','0:1':'lodge','1:-1':'view'})[key(i,j)];
     if(!intro && !special && unit(i,j,5)>0.56) return null;
     const n=intro?30:32+Math.floor(unit(i,j,6)*32);
     const [x,z]=link.points[n], [a,b]=link.points[n-1], [c,d]=link.points[n+1];
-    const sign=version===2&&i===1&&j===-1?-1:intro || unit(i,j,7)<0.5 ? 1 : -1;
+    const sign=version>=2&&i===1&&j===-1?-1:intro || unit(i,j,7)<0.5 ? 1 : -1;
     const yaw=Math.atan2(sign*(d-b),sign*(a-c));
     const kind=special||(intro?'cafe':['coffee','view','lodge','cafe','fuel'][Math.floor(unit(i,j,8)*5)]);
-    return {id:(version===2?'2:1:':'')+seed+':'+key(i,j),region:version===2?district(x,z):'Monsoon hills',kind,x:x-Math.sin(yaw)*9,z:z-Math.cos(yaw)*9,yaw};
+    return {id:(version>=2?version+':1:':'')+seed+':'+key(i,j),region:version>=2?district(x,z):'Monsoon hills',kind,x:x-Math.sin(yaw)*9,z:z-Math.cos(yaw)*9,yaw};
   }
   function plan(i,j) {
     const south=edge(i,j,false), east=edge(i,j,true), north=edge(i,j-1,false);
     const links=[south,east,north,edge(i-1,j,true)].filter(Boolean);
     const place=stop(i,j,south), pads=[place,stop(i,j-1,north)].filter(Boolean);
-    return {i,j,seed,version,cx:i*SIZE,cz:j*SIZE+FIRST,links,owned:east?[south,east]:[south],place,pads};
+    return {i,j,seed,version,cx:i*SIZE,cz:j*SIZE+FIRST,links,owned:[south,east].filter(Boolean),place,pads,
+      alpine:!!mountain&&passTile(i,j)};
   }
   return {seed,plan,edge};
 }
 
 // For surface falloff, project onto the monotone spline axis first. For the
 // physics query, refine around that estimate using actual point/segment distance.
-function clearance(plan,x,z,exact=false) {
+function clearance(plan,x,z,exact=false,regular=false) {
   let nearest=Infinity;
   for(const link of plan.links) {
+    if(link.pass)continue
     const {axis,offset,scale,points}=link;
     const along=axis===0?x:z, across=axis===0?z:x;
     const t=clamp((along-offset)*scale,0,STEPS);
@@ -193,7 +244,9 @@ function clearance(plan,x,z,exact=false) {
       }
     }
   }
-  return Math.sqrt(nearest);
+  const legacy=Math.sqrt(nearest)
+  if(!plan.alpine||regular)return legacy
+  return Math.min(legacy,pass(grade).project(x,z)?.d??Infinity)
 }
 
 // Wide undulations remain gentle on road. Narrow hills soften toward every road
@@ -252,6 +305,10 @@ function region(x,z,seed) {
   const estate=clamp(1-3.1*Math.abs(heat-0.5))*(0.35+0.65*moisture);
   return {heat,moisture,estate};
 }
+export function mountainStart(seed=247){
+  const route=pass(grade)
+  return route.pose(route.station(4,97))
+}
 
 function meshBuffer(positions,uv,index,colors) {
   const g=new THREE.BufferGeometry();
@@ -272,7 +329,9 @@ function addSurface(group,g,mat,name) {
 }
 
 const cut=(x,z)=>smooth(clamp((28-Math.abs(x-108))/15))*smooth(clamp((125-Math.abs(z+132))/42))
+const detailed=(i,j)=>passTile(i,j)&&Math.abs(i)<=1
 function bakeTerrain(plan) {
+  const GRID=plan.grid,PITCH=SIZE/GRID
   const positions=[],uv=[],indices=[],colors=[],heights=[],apron=[];
   const stride=GRID+1;
   const deep=new THREE.Color(0x29422f), tea=new THREE.Color(0x79904d);
@@ -281,7 +340,9 @@ function bakeTerrain(plan) {
   for(let j=0;j<=GRID;j++) for(let i=0;i<=GRID;i++) {
     const px=i*PITCH-HALF,pz=j*PITCH-HALF;
     const x=px+plan.cx,z=pz+plan.cz;
-    const space=clearance(plan,x,z), pad=padDistance(plan,x,z);
+    const alpine=plan.alpine&&inRange(x,z)
+    const deck=alpine?pass(grade).project(x,z):null
+    const space=clearance(plan,x,z,false,true), pad=padDistance(plan,x,z);
     const stop=pad<21&&plan.pads.find(p=>Math.hypot(x-p.x,z-p.z)<26)
     if(stop){
       const c=Math.cos(stop.yaw),s=Math.sin(stop.yaw),dx=x-stop.x,dz=z-stop.z
@@ -293,24 +354,42 @@ function bakeTerrain(plan) {
       smooth(clamp((Math.min(space,pad+5)-15)/45));
     const ridge=ridgeAt(x,z,plan.version);
     const amplitude=relief(x,z,climate.heat,plan.version);
-    const upland=plan.version===2&&wild>0?.075*highlands(x,z):0;
+    const upland=plan.version>=2&&wild>0?.075*highlands(x,z):0;
     let y=roadHeight(plan,x,z)-0.057+wild*(ridge*amplitude+upland+(plan.version===1?8:3));
     // No raised corner of a level forecourt may break through a graded road.
     if (space<11.2 && pad<20) y=Math.min(y,grade(x,z)-0.057);
-    if(plan.version===2&&basin(x,z)<286){
+    if(plan.version>=2&&basin(x,z)<286){
       const wet=smooth(clamp((151-basin(x,z))/55))*smooth(clamp((Math.min(space,pad-5)-11)/20));
       y+=(Math.max(y,-6)-y)*(1-smooth(clamp((basin(x,z)-246)/40)));y+=(-19-y)*wet;
     }
-    if(plan.version===2)y+=(grade(x,z)-5.7-y)*cut(x,z)
+    if(plan.version>=2)y+=(grade(x,z)-5.7-y)*cut(x,z)
+    if(alpine){
+      const raw=massif(x,z)
+      const damp=1-ridgeWeight(x,z)
+      const weathering=.7*Math.sin(x*.13+z*.19)+.36*Math.cos(x*.31+z*.18)
+      y+=wild*(raw+(damp-1)*(y-weathering))
+      if(deck){
+        // Carve a flat bench beneath the whole width of the pavement.
+        // Even a diagonal terrain triangle cannot poke through the deck.
+        const grain=Math.sin(x*.44+z*.29)+.43*Math.cos(x*.73-z*.5)
+        const erosion=1.18*Math.sin(deck.station/11)+1.06*Math.cos(deck.station/7)+.58*grain
+        const blend=smooth(clamp((deck.d-8.09-.28*erosion)/(10.37-.28*erosion)))
+        const portal=smooth(clamp(Math.min(deck.station,pass(grade).distance.at(-1)-deck.station)/22))
+        const target=deck.height-.145
+        y+=grain*(1-blend)*blend*2.8
+        y+=(target-y)*(1-blend)*portal
+        if(portal<1&&deck.d<8.25)y=Math.min(y,target)
+      }
+    }
     const n=heights.length;
     heights.push(y);
     positions.push(px,y,pz); uv.push(px/12,pz/12);
     const hue=.13*Math.sin(z/21-x/13)+.17*Math.sin(z/9+x/16)+.12*Math.cos(x/5+z/7)
     tint.copy(deep).lerp(tea,clamp(.5+ridge*.41+hue))
       .lerp(ochre,clamp((0.56-climate.moisture)*1.12))
-      .lerp(laterite,1-smooth(clamp((space-2.5)/6)))
+      .lerp(laterite,1-smooth(clamp((Math.min(space,deck?.d??Infinity)-2.5)/6)))
       .lerp(gravel,1-smooth(clamp((pad-8)/4)));
-    if(plan.version===2)tint.lerp(gravel,cut(x,z)*.73).lerp(ochre,plateau(x,z)*.68)
+    if(plan.version>=2)tint.lerp(gravel,cut(x,z)*.73).lerp(ochre,plateau(x,z)*.68)
     if(plan.sites.length){
       y=sculpt(plan.sites,x,z,y,grade(x,z)-.057,Math.min(space,pad-5),tint)
       heights[n]=positions[positions.length-2]=y
@@ -318,10 +397,21 @@ function bakeTerrain(plan) {
     colors.push(tint.r,tint.g,tint.b);
     if(i&&j) indices.push(n-stride-1,n-1,n,n-stride-1,n,n-stride);
   }
+  // Match the lower-density border exactly at the transition to the foothills.
+  if(GRID===96){
+    const stitch=(k,step)=>positions[k*3+1]=heights[k]=(heights[k-step]+heights[k+step])*.5
+    for(let n=1;n<GRID;n+=2){
+      if(!detailed(plan.i-1,plan.j))stitch(n*stride,stride)
+      if(!detailed(plan.i+1,plan.j))stitch(n*stride+GRID,stride)
+      if(!detailed(plan.i,plan.j-1))stitch(n,1)
+      if(!detailed(plan.i,plan.j+1))stitch(n+GRID*stride,1)
+    }
+  }
   return {p:new Float32Array(positions),u:new Float32Array(uv),tri:new Uint16Array(indices),c:new Float32Array(colors),
     heights:new Float32Array(heights),apron:new Float32Array(apron)}
 }
 function sampler(plan,{heights}){
+  const GRID=plan.grid,PITCH=SIZE/GRID
   const stride=GRID+1
   // Sample the same triangle split as the visible mesh. This keeps pedestrians
   // and vegetation on the terrain at any origin, even between control vertices.
@@ -334,9 +424,13 @@ function sampler(plan,{heights}){
   };
 }
 
-function growRoads(plan,group,material,plants) {
+function growRoads(plan,group,materials,plants) {
   const positions=[],uv=[],indices=[],colors=[];
   for(const link of plan.owned) {
+    if(link.pass){
+      paving(link,plan,plants,group,materials.steel,{positions,uv,indices,colors})
+      continue
+    }
     const line=link.points;
     let travelled=0;
     for(let i=0;i<STEPS;i++) {
@@ -358,14 +452,14 @@ function growRoads(plan,group,material,plants) {
           const bevel=v===0||v===3, side=v<2?-1:1;
           const radius=WIDTH+BORDER+(bevel?0.36:0);
           const x=p[0]+side*sideX*inv*radius,z=p[1]+side*sideZ*inv*radius;
-          const y=grade(x,z)+(link.axis===0?0.009:0)-(bevel?0.30+(plan.version===2?.54*cut(x,z):0):0);
+          const y=grade(x,z)+(link.axis===0?0.009:0)-(bevel?0.30+(plan.version>=2?.54*cut(x,z):0):0);
           positions.push(x-plan.cx,y,z-plan.cz);
           const shade=(bevel?.48:phase)+.045*Math.cos(x*.44-z*.19)
           colors.push(shade,shade,shade)
           const u=bevel?0.04:0.002;
           uv.push(junction ? (side<0?0.14:0.44) : (side<0?u:1-u),
             (travelled+(n===i?0:length))/8.4);
-          if(n===i&&!bevel&&plan.version===2&&cut(x,z)>.04)plants.marker.push([x-plan.cx,y,z-plan.cz,0,2,1.13,2])
+          if(n===i&&!bevel&&plan.version>=2&&cut(x,z)>.04)plants.marker.push([x-plan.cx,y,z-plan.cz,0,2,1.13,2])
           // Reserve an interval at every junction. Delineate the outside
           // edge of a turn more closely than its approach.
           const outside=side*curvature>.032;
@@ -383,7 +477,7 @@ function growRoads(plan,group,material,plants) {
       travelled+=length;
     }
   }
-  addSurface(group,meshBuffer(positions,uv,indices,colors),material,'Sealed road');
+  if(indices.length)addSurface(group,meshBuffer(positions,uv,indices,colors),materials.road,'Sealed road');
 }
 
 function plantPlot(plan,sample,plants) {
@@ -391,7 +485,7 @@ function plantPlot(plan,sample,plants) {
   // beside a remembered turnout or change a route decision.
   const series=channel=>randomSource(hash(plan.seed,plan.i,plan.j,channel))
   const climate=region(plan.cx,plan.cz,plan.seed)
-  const zone=plan.version===2?district(plan.cx,plan.cz):'Monsoon hills'
+  const zone=plan.alpine?'Mountain pass':plan.version>=2?district(plan.cx,plan.cz):'Monsoon hills'
   const forest=zone==='Rain forest',coast=zone==='Laterite coast',dry=zone==='Dry plateau'
   const town=zone==='Hill town',opening=plan.i===0&&plan.j===0
   const green=new THREE.Color(0xf4f6dc),gold=new THREE.Color(dry?0xeac678:0xffcc77)
@@ -399,10 +493,14 @@ function plantPlot(plan,sample,plants) {
   function add(kind,x,z,angle,sx,sy,sz,color) {
     const px=x-plan.cx,pz=z-plan.cz
     if(Math.abs(px)>=HALF||Math.abs(pz)>=HALF)return
-    if(plan.version===2&&x>243&&x<340&&Math.abs(z+356-(x-246)*.48)<17)return
+    if(plan.version>=2&&x>243&&x<340&&Math.abs(z+356-(x-246)*.48)<17)return
     if(plan.lots.length&&occupied(plan.lots,x,z,2.1))return
     const y=sample(x,z)
-    if(plan.version===2&&(basin(x,z)<163&&y< -9.95||cut(x,z)>.05))return
+    if(plan.alpine){
+      if(Math.hypot(sample(x+1,z)-sample(x-1,z),sample(x,z+1)-sample(x,z-1))>1.53)return
+      if(kind!=='litter'&&pass(grade).project(x,z,5.55))return
+    }
+    if(plan.version>=2&&(basin(x,z)<163&&y< -9.95||cut(x,z)>.05))return
     if(plan.sites.length&&reserved(plan.sites,x,z,y))return
     plants[kind].push([px,y,pz,angle,sx,sy,sz,color])
   }
@@ -470,6 +568,7 @@ function plantPlot(plan,sample,plants) {
   // road owned by its neighbour. Sample the rendered triangles for roots.
   const verge=series(73)
   for(const link of plan.links){
+    if(link.pass)continue
     for(let i=0;i<STEPS;i++) {
       const [x,z]=link.points[i], [ex,ez]=link.points[i+1]
       if(Math.abs(x-plan.cx)>158||Math.abs(z-plan.cz)>158)continue
@@ -508,6 +607,41 @@ function plantPlot(plan,sample,plants) {
     const type=rock?'stone':dry||floor()<.5?'grass':'fern'
     add(type,x,z,floor()*TAU,spread,spread*(.77+floor()*.53),spread,tint(dry?gold:green,.66+floor()*.48))
   }
+  if(plan.alpine&&Math.abs(plan.i)<=1){
+    // Broken seams of scree and fresh growth at the foot of the cut.
+    // Distribute from the local station, even when a bend crosses a tile.
+    const route=pass(grade),pale=new THREE.Color(0xf2d489)
+    for(const j of [plan.j-1,plan.j]){
+      const k=-j-2
+      if(k<0||k>=route.starts.length-1)continue
+      const alpine=series(880+k)
+      for(let n=route.starts[k];n<route.starts[k+1];n++){
+        const [x,z]=route.points[n]
+        if(Math.abs(x-plan.cx)>160||Math.abs(z-plan.cz)>160)continue
+        const [a,b]=route.points[n+1],d=route.distance[n+1]-route.distance[n]
+        if(route.distance[n]<16||route.distance.at(-1)-route.distance[n]<16)continue
+        const high=route.heights[n]>694
+        const rich=.5+.26*Math.sin(z*.18-x*.07)+.17*Math.cos(x*.31+z*.18)
+        for(const side of [-1,1]){
+          if(alpine()>.3+rich*.86)continue
+          const length=5.32+alpine()*3.5
+          for(let m=0;m<3;m++){
+            const offset=(length+alpine()*.82)*side/d,t=alpine()
+            const px=x+(a-x)*t+offset*(b-z),pz=z+(b-z)*t-offset*(a-x)
+            const u=alpine(),size=.42+alpine()*.76
+            const kind=u<(high?.35:.24)?'stone':u<.53?'fern':u<.57?'bloom':'grass'
+            const light=high&&kind!=='stone'?pale:green
+            add(kind,px,pz,alpine()*TAU,size,size*(.53+alpine()*.61),size,tint(light,.68+alpine()*.6))
+          }
+          if(alpine()<.106){
+            const u=(11.2+alpine()*5)*side/d
+            const w=.61+alpine()*.28
+            add('shade',x+u*(b-z),z-u*(a-x),alpine()*TAU,w,w*(high?.51:.78),w,green)
+          }
+        }
+      }
+    }
+  }
   // Wild undergrowth favours dappled canopy edges. The road and the open
   // apron of a stop take priority over the entire patch.
   const thicket=series(75)
@@ -530,6 +664,7 @@ function plantPlot(plan,sample,plants) {
 // Low-frequency canopy occlusion is baked into the soil colour. Keep the
 // boundary ring untouched so independently planted neighbours match.
 function shadeSoil(field,plants){
+  const GRID=Math.sqrt(field.heights.length)-1,PITCH=SIZE/GRID
   for(const [x,,z,,w] of [...plants.shade,...plants.eucalyptus,...plants.palm]){
     const tx=Math.round((x+HALF)/PITCH),tz=Math.round((z+HALF)/PITCH)
     for(let j=Math.max(1,tz-1);j<=Math.min(GRID-1,tz+1);j++){
@@ -557,18 +692,18 @@ function highlands(x,z){
     escarpment*edge*187*smooth(clamp((2070-Math.abs(z+13))/900))
 }
 function makeHorizon(seed,version){
-  const count=147,mid=(count-1)/2,pitch=28
+  const count=187,mid=(count-1)/2,pitch=22
   const positions=new Float32Array(count*count*3),colors=new Float32Array(positions.length),indices=[]
   let current=new Float32Array(count*count*3),spare=new Float32Array(current.length)
   for(let i=1;i<count;i++)for(let j=1;j<count;j++){
-    if(Math.hypot(i-mid,j-mid)<9)continue
+    if(Math.hypot(i-mid,j-mid)<11)continue
     const n=i*count+j;indices.push(n-count-1,n-1,n,n-count-1,n,n-count)
   }
   const geo=new THREE.BufferGeometry()
   geo.setIndex(indices)
   geo.setAttribute('position',new THREE.BufferAttribute(positions,3))
   geo.setAttribute('color',new THREE.BufferAttribute(colors,3))
-  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}))
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}))
   // The base of each ridge disappears into the same fog as the trees.
   // Apply it in output space like Three's fog chunk, after tone mapping.
   mesh.material.onBeforeCompile=shader=>{
@@ -587,7 +722,7 @@ function makeHorizon(seed,version){
   const summit=new THREE.Color(0x496777),haze=new THREE.Color(0xd8d8d0),tint=new THREE.Color()
   let lastX,lastZ
   mesh.move=(x,z,ox,oz)=>{
-    const cx=Math.round(x/84)*84,cz=Math.round(z/84)*84
+    const cx=Math.round(x/(pitch*3))*(pitch*3),cz=Math.round(z/(pitch*3))*(pitch*3)
     mesh.position.set(cx-ox,0,cz-oz)
     if(cx===lastX&&cz===lastZ)return
     const sx=(cx-lastX)/pitch,sz=(cz-lastZ)/pitch
@@ -600,17 +735,23 @@ function makeHorizon(seed,version){
         spare[n]=current[o];spare[n+1]=current[o+1];spare[n+2]=current[o+2]
       }else{
         const X=cx+dx,Z=cz+dz,r=ridgeAt(X,Z,version),heat=region(X,Z,seed).heat
-        spare[n]=grade(X,Z)-.057+r*relief(X,Z,heat,version)+(version===1?8:3)
-        spare[n+1]=version===2?highlands(X,Z):0
+        const alpine=version===3?ridgeWeight(X,Z):0
+        spare[n]=(grade(X,Z)-.057+r*relief(X,Z,heat,version)+(version===1?8:3))*(1-alpine)+(version===3?massif(X,Z):0)
+        spare[n+1]=version>=2?highlands(X,Z)*(1-alpine):0
         spare[n+2]=r
       }
       const d=Math.sqrt(dx*dx+dz*dz)
       positions[n]=dx
-      positions[n+1]=spare[n]-96*(1-smooth(clamp((d-290)/155)))+spare[n+1]*(.075+.925*smooth(clamp((d-410)/560)))
+      positions[n+1]=spare[n]-(version===3?Math.min(12,d*.025):0)-(version===3?284:96)*(1-smooth(clamp((d-290)/155)))+spare[n+1]*(.075+.925*smooth(clamp((d-410)/560)))
+      // Distant rock outcrops are visual only. Their world-space phase
+      // stays fixed as the sampling grid slides over the player.
+      const u=cx+dx,v=cz+dz
+      const crags=Math.sin(.17*u+.05*v)*Math.cos(.13*v)+.61*Math.cos(.097*u-.085*v)
+      positions[n+1]+=crags*6*smooth(clamp((d-420)/280))
       positions[n+2]=dz
       const slope=j&&i?(positions[n-2]-positions[n-count*3+1])/pitch:0
       const wash=clamp((d-220)/1770-.093*spare[n+2]+.087*clamp(slope,-1,1))
-      tint.copy(summit).lerp(haze,wash).toArray(colors,n)
+      tint.copy(summit).lerp(haze,wash).multiplyScalar(1+.068*crags).toArray(colors,n)
     }
     const tmp=current;current=spare;spare=tmp
     geo.attributes.position.needsUpdate=geo.attributes.color.needsUpdate=true
@@ -621,8 +762,10 @@ function makeHorizon(seed,version){
 
 export function prepare(seed,version,i,j){
   const plan=createRoads(seed,version).plan(i,j)
-  plan.sites=inlets(plan,district,grade)
-  plan.lots=lots(plan,district,clearance,padDistance)
+  plan.grid=version===3&&detailed(i,j)?96:48
+  const districts=version===3?{...plan,version:2}:plan
+  plan.sites=inlets(districts,district,grade).filter(s=>version!==3||!inRange(s.x,s.z))
+  plan.lots=plan.alpine?[]:lots(districts,district,clearance,padDistance)
   const field=bakeTerrain(plan)
   const plants={shade:[],palm:[],eucalyptus:[],tea:[],grass:[],bloom:[],marker:[],chevron:[],fern:[],stone:[],litter:[]}
   plantPlot(plan,sampler(plan,field),plants)
@@ -631,14 +774,15 @@ export function prepare(seed,version,i,j){
 }
 
 export function createLandscape(scene,seed=247,version=2) {
-  const roads=createRoads(seed,version), mats=materials(roads.seed);
+  const mountain=version===3?pass(grade):null
+  const roads=createRoads(seed,version), mats=materials(roads.seed,version);
   const vegetation=createVegetation(randomSource(hash(roads.seed,122,997,21)));
   const horizon=makeHorizon(roads.seed,version),coast=coastKit();
   const balance=new THREE.Color(0xebd9c1);
   balance.setRGB(1/balance.r,1/balance.g,1/balance.b);
   const lake=new THREE.Mesh(new THREE.PlaneGeometry(404,328,52,46).rotateX(-Math.PI/2),surfaceMaterial())
   lake.name='Blue Gap'
-  const boat=ferry(),service=localService(scene,roads,grade)
+  const boat=ferry(),service=localService(scene,mountain?createRoads(seed,2):roads,grade)
   scene.add(horizon,lake,boat);
   const plots=new Map();
   let currentI=Infinity,currentJ=Infinity,oldX=NaN,oldZ=NaN;
@@ -664,7 +808,7 @@ export function createLandscape(scene,seed=247,version=2) {
     const ground=meshBuffer(field.p,field.u,field.tri,field.c)
     ground.setAttribute('apron',new THREE.BufferAttribute(field.apron,3))
     addSurface(group,ground,mats.ground,'Hills')
-    growRoads(plan,group,mats.road,plants);
+    growRoads(plan,group,mats,plants);
     const trees=vegetation.populate(group,plants,plan.cx,plan.cz);
     coast.build(group,plan)
     buildDistrict(group,plan,sample,grade)
@@ -681,9 +825,9 @@ export function createLandscape(scene,seed=247,version=2) {
   function update(x,z,originX=0,originZ=0,{wetness=.65,yaw=0,speed=0,time=0,eco=false}={}) {
     mats.road.roughness=.92-.51*wetness;mats.road.color.setScalar(1-wetness*.49)
     horizon.move(x,z,originX,originZ)
-    service.update(x,z,originX,originZ,time,version===2&&district(x,z)==='Hill town')
+    service.update(x,z,originX,originZ,time,version>=2&&district(x,z)==='Hill town'&&(!mountain||!inRange(x,z)))
     tickWater(time);boat.userData.sail(time,originX,originZ)
-    lake.position.set(422-originX,-10,-276-originZ);boat.visible=lake.visible=version===2&&Math.hypot(x-422,z+276)<750
+    lake.position.set(422-originX,-10,-276-originZ);boat.visible=lake.visible=version>=2&&Math.hypot(x-422,z+276)<750
     if(scene.fog) horizon.material.color.copy(scene.fog.color).multiply(balance);
     const i=ix(x),j=iz(z);
     const shifted=i!==currentI || j!==currentJ;
@@ -722,7 +866,10 @@ export function createLandscape(scene,seed=247,version=2) {
       places=[]; paths=[];
       for(const {plan} of plots.values()){
         if(plan.place) places.push(plan.place);
-        for(const edge of plan.owned) paths.push(edge.points);
+        for(const edge of plan.owned){
+          if(!edge.pass)paths.push(edge.points)
+          else for(let n=0;n<edge.points.length-1;n+=64)paths.push(edge.points.slice(n,n+65))
+        }
       }
     }
     if(shifted || adding || oldX!==originX || oldZ!==originZ) {
@@ -741,7 +888,8 @@ export function createLandscape(scene,seed=247,version=2) {
         switch(mesh.name) {
           case 'District':mesh.visible=route<390;mesh.castShadow=route<64&&!eco;break;
           case 'Rotor':mesh.rotation.z=time*.47+mesh.userData.phase;break;
-          case 'Sealed road': mesh.visible=route<475; break;
+          case 'Pass guardrail': mesh.visible=Math.abs(dz)<710;break;
+          case 'Sealed road': mesh.visible=route<475||plan.alpine&&Math.abs(dz)<790; break;
           case 'Hills': mesh.visible=near<495; break;
           default: mesh.visible=near<445;
         }
@@ -753,9 +901,14 @@ export function createLandscape(scene,seed=247,version=2) {
     const plot=plots.get(key(i,j));
     const plan=plot?.plan ?? roads.plan(i,j);
     const offroad=plot?plot.sample(x,z):roadHeight(plan,x,z)-0.057;
+    const deck=mountain&&mountain.project(x,z,5.21)
+    if(deck&&deck.station>0&&deck.station<mountain.distance.at(-1)){
+      const t=smooth(clamp((deck.d-4.55)/.65))
+      return deck.height+(offroad-deck.height)*t
+    }
     const d=clearance(plan,x,z,true);
     if(d>WIDTH+BORDER+0.65) return offroad;
-    if(version===2&&cut(x,z)>0&&((Number.isFinite(hint)&&hint<grade(x,z)-1.25)||(!Number.isFinite(hint)&&last==='trail')))return offroad
+    if(version>=2&&cut(x,z)>0&&((Number.isFinite(hint)&&hint<grade(x,z)-1.25)||(!Number.isFinite(hint)&&last==='trail')))return offroad
     const t=smooth(clamp((d-WIDTH-BORDER)/0.65));
     return (grade(x,z)+0.005)*(1-t)+offroad*t;
   }
@@ -772,7 +925,13 @@ export function createLandscape(scene,seed=247,version=2) {
     horizon.geometry.dispose(); horizon.material.dispose(); mats.dispose(); vegetation.dispose();coast.dispose()
   }
   function surface(x,z,heightHint,surfaceId){
-    const h=ground(x,z,heightHint,surfaceId),d=roadDistance(x,z),deck=version===2&&cut(x,z)>.03,below=deck&&h<grade(x,z)-1.25,asphalt=!below&&d<WIDTH+.18
+    const road=mountain&&mountain.project(x,z,4.55)
+    if(road&&road.station>0&&road.station<mountain.distance.at(-1)){
+      const m=1/Math.sqrt(1+road.rise*road.rise),asphalt=road.d<WIDTH+.18
+      return {height:road.height,normal:{x:-road.x1*road.rise*m,y:m,z:-road.z1*road.rise*m},
+        grip:asphalt?.98:.56,asphalt,shoulder:road.d-WIDTH,surfaceId:asphalt?'road':'ground'}
+    }
+    const h=ground(x,z,heightHint,surfaceId),d=roadDistance(x,z),deck=version>=2&&cut(x,z)>.03,below=deck&&h<grade(x,z)-1.25,asphalt=!below&&d<WIDTH+.18
     const elev=asphalt?grade:(a,b)=>ground(a,b,h)
     const slopeX=(elev(x+.45,z)-elev(x-.45,z))/.9,slopeZ=(elev(x,z+.45)-elev(x,z-.45))/.9
     const m=Math.hypot(1,slopeX,slopeZ)
@@ -784,7 +943,8 @@ export function createLandscape(scene,seed=247,version=2) {
     return sites.reduce((l,s)=>s.sea?l:Math.max(l,1-smooth(clamp((Math.hypot(x-s.x,z-s.z+20)-12)/102))),0)
   }
   function blocked(x,z,r){
-    if(version===2&&basin(x,z)<155+r&&ground(x,z)<-10.15)return true
+    if(mountain&&hitsRail(x,z,r))return true
+    if(version>=2&&basin(x,z)<155+r&&ground(x,z)<-10.15)return true
     const i=ix(x),j=iz(z)
     const plot=plots.get(key(i,j))
     if(service.blocked(x,z,r)||plot&&occupied(plot.plan.lots,x,z,r))return true
@@ -796,5 +956,7 @@ export function createLandscape(scene,seed=247,version=2) {
     if(sites&&coast.solid(sites,x,z,r,ground))return true
     return plots.get(key(i,j))?.trees.some(([tx,tz,rad])=>Math.abs(tx-x)<rad+r&&Math.hypot(tx-x,tz-z)<rad+r)??false
   }
-  return {update,cascade,ground,roadDistance,surface,blocked,region:version===2?district:()=>'Monsoon hills',stats:()=>({tiles:plots.size,queued:queue.length,pending,revision}),stops:()=>places,nearbyPaths:()=>paths,dispose};
+  const region=(x,z)=>mountain&&passRegion(x,z)?'Mountain pass':version>=2?district(x,z):'Monsoon hills'
+  return {update,cascade,ground,roadDistance,surface,blocked,region,passAhead:mountain?.ahead,
+    stats:()=>({tiles:plots.size,queued:queue.length,pending,revision}),stops:()=>places,nearbyPaths:()=>paths,dispose};
 }
