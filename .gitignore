@@ -1,0 +1,17 @@
+# Godot editor and import cache
+.godot/
+*.translation
+export_credentials.cfg
+
+# Local builds, captures and IDE files
+/build/
+/exports/
+/captures/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+.env
+.env.*
+!.env.example
