@@ -1,11 +1,129 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBike, stepBike, STEP, MAX_SPEED } from '../web/dynamics.js';
+import { createBike, stepBike, STEP, MAX_SPEED, steeringInput } from '../web/dynamics.js';
+import { createRoads, grade } from '../web/landscape.js';
 
 const advance = (b, controls, seconds) => {
   for (let i = 0; i < Math.round(seconds / STEP); i++) stepBike(b, controls, STEP);
   return b;
 };
+
+test('thumb input has a quiet centre, continuous partial turns and full lock at either edge', () => {
+  assert.equal(steeringInput(.035), 0);
+  assert.equal(steeringInput(-.035), 0);
+  assert.equal(steeringInput(NaN), 0);
+  assert.ok(steeringInput(.35, .5) < steeringInput(.35));
+  assert.ok(steeringInput(.35) < steeringInput(.35, 1.5));
+  for (const sensitivity of [.4, 1, 1.5]) {
+    let previous = 0;
+    for (let i = 5; i <= 100; i++) {
+      const turn = steeringInput(i / 100, sensitivity);
+      assert.ok(turn > previous && turn <= 1);
+      assert.equal(steeringInput(-i / 100, sensitivity), -turn);
+      previous = turn;
+    }
+    assert.equal(previous, 1);
+    assert.equal(steeringInput(-1.3, sensitivity), -1);
+  }
+});
+
+// Isolate response from acceleration by pinning speed before each fixed tick.
+test('brief steering presses turn into the bend promptly and release without a second turn', () => {
+  for (const speed of [3, 6, 12, 20, 34, MAX_SPEED]) {
+    for (const sign of [-1, 1]) {
+      const b = { ...createBike(), speed, gear: 3, rpm: 6300 };
+      for (let tick = 1; tick <= 60; tick++) {
+        b.speed = speed;
+        stepBike(b, { turn: sign });
+        if (tick === 10) assert.ok(sign * b.yaw > 0, 'heading after 83 ms at ' + speed);
+        if (tick === 12 && speed >= 6) assert.ok(sign * b.lean > .23, 'visible lean by 100 ms');
+        if (tick === 15) assert.ok(sign * b.x < 0, 'lateral movement during a 125 ms tap');
+      }
+      const released = b.yaw;
+      for (let tick = 0; tick < 36; tick++) {
+        b.speed = speed;
+        stepBike(b, {});
+      }
+      assert.ok(Math.abs(b.yaw - released) < Math.min(.11, .68 / speed), 'release drift at ' + speed);
+      assert.ok(Math.abs(b.lean) < .02 && Math.abs(b.lateral) < .05, 'return to centre');
+    }
+  }
+});
+
+test('assisted throttle reserves turning grip in the wet without steering a straight bike', () => {
+  const entry = { ...createBike(), speed: 10, gear: 1, rpm: 6300 };
+  const held = { turn: 1, throttle: 1, wetness: 1 };
+  const manual = advance({ ...entry }, held, 3);
+  const assisted = advance({ ...entry }, { ...held, assist: 1 }, 3);
+  assert.ok(assisted.yaw > 1.22 && assisted.yaw > manual.yaw * 1.5);
+  assert.ok(assisted.speed > 9 && assisted.speed < 15);
+  const straight = { throttle: 1, wetness: .8 };
+  assert.deepEqual(advance(createBike(), straight, 15), advance(createBike(), { ...straight, assist: 1 }, 15));
+});
+
+test('linked turns reverse once, brake takes priority and cancelled input releases the assist', () => {
+  const b = { ...createBike(), speed: 20, gear: 3, rpm: 6300 };
+  const steering = { turn: 1, assist: 1, throttle: 1 };
+  advance(b, steering, .75);
+  assert.ok(b.cornerHold > .9 && b.lean > .5 && b.brake > 0);
+  for (let tick = 0; tick < 42; tick++) {
+    stepBike(b, { ...steering, turn: -1 });
+    if (tick >= 20) assert.ok(b.lean < 0 && b.lateral < 0);
+  }
+  const release = advance({ ...b }, {}, .35);
+  assert.equal(release.cornerHold, 0);
+  assert.equal(release.bar, 0);
+  assert.ok(Math.abs(release.lean) < .01);
+  const pedal = advance({ ...b }, { ...steering, brake: 1 }, .3);
+  const brakeOnly = advance({ ...b }, { turn: 1, brake: 1 }, .3);
+  assert.deepEqual(pedal, brakeOnly);
+});
+
+test('seed 247 wet bends stay rideable with infrequent directional taps or thumb updates', () => {
+  // Pure pursuit over the first two km of the actual road graph. Use the
+  // analytical road deck, not a renderer, and update input every 133 ms.
+  const roads = createRoads(247, 2);
+  for (const analog of [true, false]) {
+    let row = 0, edge = roads.edge(0, 0, false), next = roads.edge(0, -1, false);
+    function centre(z) {
+      const path = z < edge.offset ? next : edge;
+      const u = clamp((z - path.offset) * path.scale, 0, path.points.length - 1);
+      const n = Math.min(path.points.length - 2, Math.floor(u));
+      return path.points[n][0] + (u - n) * (path.points[n + 1][0] - path.points[n][0]);
+    }
+    const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+    const land = {
+      surface(x, z) {
+        const normal = {
+          x: (grade(x - .45, z) - grade(x + .45, z)) / .9, y: 1,
+          z: (grade(x, z - .45) - grade(x, z + .45)) / .9,
+        };
+        return { height: grade(x, z) + .005, normal, asphalt: Math.abs(x - centre(z)) < 3.98 };
+      }
+    };
+    const b = createBike(), controls = { land, wetness: 1, assist: 1 };
+    for (let tick = 0; tick < 150 * 120 && b.z > -2000; tick++) {
+      if (b.z < edge.offset - 2) {
+        edge = next;
+        row--;
+        next = roads.edge(0, row - 1, false);
+      }
+      if (tick % 16 === 0) {
+        const sn = Math.sin(b.yaw), cs = Math.cos(b.yaw);
+        const dz = -10 * Math.max(.28, cs), dx = centre(b.z + dz) - b.x;
+        const lateral = 2 * b.speed ** 2 * (dz * sn - dx * cs) / (dx ** 2 + dz ** 2);
+        const thumb = lateral / (9.81 * .98 * .69);
+        controls.turn = analog ? steeringInput(thumb) : Math.abs(thumb) > .32 ? Math.sign(thumb) : 0;
+        controls.throttle = clamp(.115 + .45 * (18 - b.speed) + 1.2 * b.grade, 0, 1);
+        controls.brake = clamp(b.speed - 18.6, 0, .2);
+      }
+      stepBike(b, controls);
+      assert.ok(Math.abs(b.x - centre(b.z)) < 2, 'stay inside the road');
+      assert.ok(b.frontTraction <= 1 + 1e-9 && b.rearTraction <= 1 + 1e-9);
+    }
+    assert.ok(b.z <= -2000);
+  }
+});
 
 test('accelerates through six gears, cuts torque on shifts and obeys the hard speed cap', () => {
   const b = createBike();
