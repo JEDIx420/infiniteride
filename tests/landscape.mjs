@@ -9,7 +9,7 @@ const seed=247;
 // This walks the generated graph, not timed physics or a WebGL render loop.
 // Northing is a lower bound on route length, even on the straightest possible ride.
 test('40,320 continuous km of northing at the speed ceiling exceeds 240 hours', () => {
-  const roads=createRoads(seed);
+  const roads=createRoads(seed,1);
   let first, last, count=0;
   for(let row=-70000;row<70000;row++) {
     const points=roads.edge(0,row,false).points;
@@ -113,3 +113,31 @@ test('streaming and rebasing preserve local geometry after signed 42,000 km jump
   land.dispose();
   assert.equal(scene.children.length,0);
 });
+
+for(const [di,dj] of [[1,0],[-1,0],[0,1],[0,-1]]) test('outbound from spawn '+di+','+dj,()=>{
+  const roads=createRoads(seed,2),start=roads.edge(0,0,false).points
+  let k=dj===1?1:0,last=start[dj===1?96:0],length=0
+  assert.ok(Math.hypot(...start[44])===0)
+  const dir=dj===1?1:-1
+  for(let n=44;n!==(dj===1?96:0);n+=dir)length+=Math.hypot(start[n+dir][0]-start[n][0],start[n+dir][1]-start[n][1])
+  const target=Math.max(40000000,MAX_SPEED*864000)
+  while(di*last[0]+dj*last[1]<target){
+    const {points}=roads.edge(k*di+Math.min(0,di),k*dj+Math.min(0,dj),!!di)
+    if(di+dj<0)points.reverse()
+    assert.deepEqual(points[0],last)
+    for(let n=1;n<points.length;n++){const [x,z]=points[n];length+=Math.hypot(x-last[0],z-last[1]);last=points[n]}
+    assert.ok(++k<150000)
+  }
+  assert.ok(Number.isFinite(length)&&length>=target)
+  console.log({di,dj,last,length})
+})
+test('bridge deck and footpath support independent contact heights',()=>{
+  const land=createLandscape(new THREE.Scene(),247,2)
+  land.update(0,0)
+  const [x,z]=createRoads(seed,2).edge(0,0,true).points.find(p=>p[0]>=108)
+  const up=land.surface(x,z),down=land.surface(x,z,up.height-5)
+  assert.ok(up.height-down.height>5&&!down.asphalt&&up.asphalt)
+  assert.equal(down.surfaceId,'trail')
+  assert.equal(up.surfaceId,'bridge')
+  land.dispose()
+})

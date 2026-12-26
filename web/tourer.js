@@ -11,9 +11,9 @@ const point = a => Array.isArray(a) ? V(...a) : a;
 const down = V(0, -1, 0);
 const sides = [-1, 1];
 const axle = .6825;
-const red = 0xd11729, wine = 0x740e20, shell = 0x1b202a, dark = 0x10141b;
+const red = 0xb00919, wine = 0x740e20, shell = 0x25252d, dark = 0x10141b;
 const black = 0x090b10, metal = 0xb1bdcb, gold = 0xe09a37, chalk = 0xf5e8cd;
-const leather = 0x2c3039, textile = 0x394554, citrus = 0xf2932a;
+const leather = 0x302f31, textile = 0x3e3c3b, citrus = 0xf2932a;
 
 function group(parent, name, x = 0, y = 0, z = 0) {
   const g = new THREE.Group();
@@ -76,11 +76,19 @@ function factory() {
   });
   const mats = {
     fabric: style('Woven textile', .77, .015),
-    lacquer: style('Lacquer', .21, .32),
+    lacquer: new THREE.MeshPhysicalMaterial({name:'Candy crimson',vertexColors:true,roughness:.26,metalness:.42,clearcoat:.97,clearcoatRoughness:.12,side:THREE.DoubleSide}),
     alloy: style('Brushed alloy', .34, .63),
     visor: style('Tinted lens', .13, .35),
     lamp: style('Tail lamp', .25, .08, {emissive: 0xff1324, emissiveIntensity: .9}),
     headlight: style('Daytime running light', .2, .07, {emissive: 0xffefd7, emissiveIntensity: 1.45})
+  };
+  mats.fabric.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 cloth;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ncloth=position;');
+    shader.fragmentShader='varying vec3 cloth;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+      vec2 yarn=vec2(cloth.x+.65*cloth.z,cloth.y-.28*cloth.z)*900.;
+      float twill=sin(yarn.x+sin(yarn.y))*sin(yarn.y)*.18*(1.-smoothstep(1.,4.,length(fwidth(yarn))));
+      float dye=.085*sin(27.*cloth.y+6.*sin(cloth.z*18.))+.064*cos(47.*cloth.x+24.*cloth.z);
+      diffuseColor.rgb*=1.+twill+dye;`);
   };
   const buckets = new Map();
   const palette = new Map();
@@ -373,8 +381,8 @@ function luggage(f, frame) {
   const {pod, line, rod, ball} = f;
   // Two soft packs stacked on the pillion. Compression straps continue under
   // the seat so the guitar case remains mechanically separate from the bike.
-  pod(frame, [0,1.013,.672], [.199,.108,.202], 0x222935, 'fabric', .47, 24);
-  pod(frame, [0,1.106,.678], [.184,.061,.19], 0x3a424d, 'fabric', .47, 24);
+  pod(frame, [0,1.013,.672], [.199,.108,.202], 0x302d2a, 'fabric', .47, 24);
+  pod(frame, [0,1.106,.678], [.184,.061,.19], 0x393634, 'fabric', .47, 24);
   pod(frame, [0,1.156,.676], [.155,.026,.15], 0x4b545b, 'fabric', .53, 18);
   const rim = (x,y,z,w,d) => Array.from({length:16}, (_,i) => {
     const a = i * TAU / 16;
@@ -384,15 +392,21 @@ function luggage(f, frame) {
   for (const s of sides) {
     const x = s * .116;
     line(frame, [[x,.859,.83],[x,.977,.876],[x,1.112,.861],[x,1.179,.796],
-      [x,1.188,.65],[x,1.168,.532],[x,1.068,.478],[x,.896,.47]], .013, dark);
+      [x,1.188,.65],[x,1.168,.532],[x,1.068,.478],[x,.896,.47]], .014, 0x9a5d30);
     pod(frame, [x,1.029,.876], [.021,.026,.009], black);
     pod(frame, [x,1.029,.884], [.014,.014,.005], metal, 'alloy');
+    for(const y of [1.026,1.124]){
+      line(frame,[[-.016,0],[.016,0],[.016,.035],[-.016,.035]].map(([a,b])=>[x+a,y+b,.889-(y>1.1?.027:0)]),.003,0xd29c58,'alloy',6,true);
+    }
+    if(s>0)line(frame,rim(0,1.116,.677,.186,.192),.0038,0x9c795c,'fabric',6,true);
+    for (const z of [.533,.813]) line(frame,[[.297*s,.857,z],[.394*s,.84,z],[.438*s,.718,z],[.431*s,.578,z],[.389*s,.531,z]],.003,0x9b744b);
+    line(frame,[[.218*s,.604,.926],[.223*s,.757,.921],[.302*s,.775,.926],[.374*s,.752,.913],[.377*s,.611,.919],[.309*s,.585,.922]],.0034,0x736250,'fabric',6,true);
     const cx = .296 * s;
-    pod(frame, [cx,.674,.684], [.121,.169,.236], 0x252d39, 'fabric', .41, 22);
-    pod(frame, [cx,.794,.68], [.127,.069,.231], 0x404955, 'fabric', .47);
+    pod(frame, [cx,.674,.684], [.121,.169,.236], 0x2c2929, 'fabric', .41, 22);
+    pod(frame, [cx,.794,.68], [.127,.069,.231], 0x3a3633, 'fabric', .47);
     line(frame, rim(cx,.778,.68,.124,.231), .006, black, 'fabric', 7, true);
     line(frame, rim(cx,.799,.68,.127,.229), .0033, metal, 'fabric', 6, true);
-    pod(frame, [s*.407,.646,.672], [.028,.105,.169], 0x323948, 'fabric', .44);
+    pod(frame, [s*.407,.646,.672], [.028,.105,.169], 0x413e3b, 'fabric', .44);
     for (const z of [.54,.822]) {
       line(frame, [[s*.16,.888,z],[s*.36,.859,z],[s*.411,.81,z],[s*.427,.642,z],[s*.392,.529,z],[s*.312,.506,z]],
         .012, black, 'fabric');
@@ -413,7 +427,7 @@ function instrument(f, g, packed) {
   const {put, line, pod, rod, ball} = f;
   const edge = packed ? 1 : -1;
   const wood = 0xa54e25;
-  const top = packed ? 0x26303d : 0xf6be6c;
+  const top = packed ? 0x2e2d2d : 0xf6be6c;
   const back = packed ? 0x151b26 : wood;
   const stations = [
     [-.173,.008,.024,0],[-.154,.104,.063,0],[-.103,.166,.072,0],[-.01,.193,.072,0],
@@ -427,7 +441,7 @@ function instrument(f, g, packed) {
   });
   put(g, face, top);
   const contour = sides.flatMap(s => stations.map(([y,w]) => [w * s, y, edge*.064]).sort((a,b) => s*(a[1]-b[1])));
-  line(g, contour, .005, packed ? 0x9c7453 : chalk, 'fabric', 6, true);
+  line(g, contour, .005, packed ? 0xc3844b : chalk, 'fabric', 6, true);
   if (packed) {
     put(g, loft('y', [[.25,.064,.056,0],[.36,.067,.055,0],[.698,.052,.052,0],
       [.757,.062,.05,0],[.883,.061,.046,0],[.906,.034,.035,0],[.912,.009,.01,0]], .52), dark);
@@ -469,7 +483,7 @@ function clothing(f, torso, helmet, harness) {
     [-.082,.069,.063,0],[-.039,.145,.118,0],[.033,.172,.128,0],[.133,.163,.124,0],
     [.205,.153,.119,0],[.333,.187,.135,-.009],[.432,.208,.139,-.012],
     [.497,.195,.11,.001],[.536,.107,.091,0],[.565,.093,.09,0]
-  ], .8, 26, 3), 0x232e3b);
+  ], .8, 26, 3), 0x302f30);
   put(torso, loft('y', [[.488,.119,.098,0],[.541,.121,.106,0],[.569,.099,.095,0],[.601,.086,.078,0]],.85),dark);
   put(torso, loft('y', [[.017,.175,.134,0],[.052,.177,.134,0],[.063,.176,.133,0]],.75),black);
   pod(torso,[0,.045,-.133],[.035,.022,.007],metal);
@@ -496,7 +510,7 @@ function clothing(f, torso, helmet, harness) {
     [-.149,.062,.099,-.035],[-.138,.126,.152,-.032],[-.087,.146,.178,-.012],
     [-.011,.153,.173,0],[.06,.145,.162,.006],[.111,.125,.132,.011],
     [.148,.078,.091,.009],[.164,.035,.042,.009],[.167,.002,.002,.009]
-  ], .87, 32, 3), 0xe9e1d2, 'lacquer');
+  ], .87, 32, 3), 0x27282e, 'lacquer');
   const glass = (u,v) => {
     const a=(u-.5)*3.48;
     return V(.16*sin(a), -.064+.126*v + .018 * sin(a)**2, -.187*cos(a)-.004+.008*v);
@@ -507,6 +521,9 @@ function clothing(f, torso, helmet, harness) {
   for (const s of sides) {
     rod(helmet,[s*.146,0,.007],[s*.161,0,.007],.032,shell,'alloy',16);
     rod(helmet,[s*.161,0,.007],[s*.164,0,.007],.018,metal,'alloy',14);
+    panel(helmet,s,[[[.153,-.042,.042],[.117,-.02,.126],[.045,-.006,.175]],[[.157,-.062,.04],[.116,-.05,.13],[.045,-.012,.176]]],red);
+    line(helmet,[[s*.134,.071,-.06],[s*.106,.122,0],[s*.09,.112,.095],[s*.059,.079,.15]],.0035,metal,'alloy');
+    for(let i=0;i<3;i++) line(helmet,[[s*.114,-.088+i*.01,-.139],[s*.063,-.107+i*.01,-.181],[s*.019,-.117+i*.01,-.192]],.0028,dark);
     line(helmet, [[s*.142,-.047,.08],[s*.089,-.048,.146],[0,-.066,.168]],.009,red,'lacquer');
     line(helmet, [[s*.075,.097,-.119],[s*.063,.15,-.04],[s*.051,.155,.06],
       [s*.044,.11,.141],[s*.043,.053,.173]],.012,shell,'lacquer');
@@ -540,10 +557,10 @@ function face(f, head) {
       [s*.042,-.087,-.085],[0,-.1,-.09]],.015,beard);
     ball(head,[s*.079,.031,-.012],[.014,.051,.046],hair);
   }
-  for (let k=0;k<12;k++) {
-    const a=k*2.4, r=.068*Math.sqrt((k+.5)/12);
+  for (let k=0;k<64;k++) {
+    const a=k*2.4, r=.084*Math.sqrt((k+.5)/64);
     ball(head,[r*cos(a),.119-.35*r + .006*sin(5*a),r*sin(a)-.013],
-      [.042,.037,.051],k%3===0 ? 0x302122 : hair, 'fabric',10);
+      [.023,.022,.027],k%3===0 ? 0x302122 : hair, 'fabric',10);
   }
 }
 
@@ -563,14 +580,14 @@ function limb(f, parent, side, arm) {
       [-1.02,a*.64,a*.69,0],[-.932,a,a,0],[-.782,a*1.11,a*1.04,0],
       [-.58,b,b*1.08,0],[-.376,b*1.1,b*1.15,0],[-.154,b,b,0],
       [-.03,b*.9,b*.95,0],[.085,b*.56,b*.63,0],[.135,.004,.004,0]
-    ],.91,18), arm ? (part ? textile : shell) : (part ? dark : 0x202835));
+    ],.91,18), arm ? (part ? textile : shell) : (part ? dark : 0x232327));
   }
   ball(upper,[side*wide*.55,-.154,0],[wide*.73,.219,wide*.95],arm ? 0x424b55 : 0x232934);
   ball(lower,[side*wide*.21,-.067,-.025],[wide*.84,.167,wide*.82],leather);
   if (arm) {
     ball(upper,[side*.038,-.069,0],[.059,.152,.066],textile);
-    for (const [y,col] of [[-.35,citrus],[-.41,chalk]]) {
-      put(upper,loft('y', [[y-.047,.086,.092,0],[y,.086,.092,0]],.89,18,1),col);
+    for (const [y,col] of [[-.29,0xce8a41],[-.37,0xe9e0c6]]) {
+      put(upper,loft('y', [[y-.036,.09,.095,0],[y,.09,.095,0]],.89,18,1),col);
     }
     line(lower,[[side*.036,-.782,.029],[side*.067,-.504,.025],[side*.07,-.271,.023]],.006,chalk);
     ball(end,[0,0,0],[.047,.05,.069],dark);
@@ -582,6 +599,9 @@ function limb(f, parent, side, arm) {
     ball(end,[0,-.012,-.037],[.065,.063,.136],shell);
     pod(end,[0,-.054,-.037],[.065,.019,.137],black,'fabric',.51);
     ball(end,[0,-.002,-.103],[.063,.045,.071],leather);
+    for(const y of [-.78,-.67,-.56])line(lower,[[side*.067,y,.034],[side*.057,y+.045,-.049],[side*.017,y+.09,-.083]],.005,0x57555a);
+    line(upper,[[.09*side,-.18,.025],[.092*side,-.51,.025],[.088*side,-.77,0]],.004,0x7e756a);
+    pod(lower,[side*.047,-.069,-.051],[.041,.165,.043],0x38373c,'fabric',.61);
     pod(end,[0,.008,.062],[.055,.046,.034],dark);
   }
   return {upper,lower,end,side,lengths};
@@ -659,7 +679,7 @@ export function createTourer() {
   const fork = group(frame,'Steering',0,.293,-axle);
   const stand = group(frame,'Side stand');
   f.rod(stand,[-.127,.32,.217],[-.256,.029,.354],.011,metal,'alloy');
-  f.pod(stand,[-.256,.028,.354],[.031,.006,.024],shell);
+  f.pod(stand,[-.256,.031,.354],[.031,.006,.024],shell);
   const rear = group(frame,'Rear axle',0,.306,axle);
   const frontWheel = wheel(f,fork,true), rearWheel = wheel(f,rear,false);
   chassis(f,frame,fork);
@@ -679,8 +699,8 @@ export function createTourer() {
   const packed = group(torso,'Guitar case',-.145,.126,.191);
   packed.rotation.z = -.61;
   instrument(f,packed,true);
-  const guitar = group(body,'Acoustic guitar',.115,1.092,-.223);
-  guitar.rotation.z = 1.26;
+  const guitar = group(body,'Acoustic guitar',.064,1.092,-.261);
+  guitar.rotation.set(.057,-.356,1.26);
   instrument(f,guitar,false);
   const desk = group(body,'Café desk');
   cafeDesk(f,desk);
@@ -701,18 +721,21 @@ export function createTourer() {
   // Reuse the same baked helmet buffers for the parked pose.
   for (const mesh of helmet.children) stowed.add(mesh.clone());
 
-  const restingCase = group(desk,'Case by stool',-.269,.178,.096);
+  const restingCase = group(body,'Case by stool',-.269,.178,.096);
   restingCase.rotation.z=-.12;
   for (const mesh of packed.children) restingCase.add(mesh.clone());
   let previous = 0, spin = 0, phase = 0;
   function pose({walking = false, speed = 0, steer = 0, lean = 0, stride = 0, time = 0,
-                 braking = false, playing = false, working = false, pluck = 0} = {}) {
+                 braking = false, playing = false, working = false, pluck = 0, frontTravel=0, rearTravel=0, bootSide=-1, seated=false, pluckString=2.5, pluckDirection=1, frets=[]} = {}) {
     const dt = THREE.MathUtils.clamp(time-previous,0,.12);
     previous = time;
     const travel = walking ? 0 : speed;
     const atDesk = walking && working;
     const playingNow = walking && playing && !atDesk;
-    const offDuty = atDesk || playingNow;
+    const offDuty=atDesk||playingNow,sitting=atDesk||playingNow&&seated;
+    guitar.position.y=sitting?.791:1.092;
+    desk.getObjectByName('Table').visible=atDesk;
+    restingCase.visible=offDuty;
     spin = (spin + travel * dt) % (TAU * 89.658);
     phase = (phase + dt * stride * 3.68) % TAU;
     const gait = offDuty ? 0 : Math.min(1,abs(stride)/1.9);
@@ -731,12 +754,21 @@ export function createTourer() {
 
     body.rotation.z = walking ? 0 : lean;
     body.position.y = walking ? 0 : frame.position.y;
+    const ft=walking?0:frontTravel,rt=walking?0:rearTravel;
+    frame.position.y-=(ft+rt)*.5*upright;
+    frame.rotation.x=Math.atan((rt-ft)*upright/1.365);
+    frame.position.y+=.3*upright*(1-cos(frame.rotation.x));
+    const axisY=cos(frame.rotation.x)*sin(frame.rotation.z)*cos(fork.rotation.y)+sin(frame.rotation.x)*sin(fork.rotation.y);
+    fork.position.y=.293+ft+.232*(Math.sqrt(Math.max(0,1-axisY*axisY))/(upright*cos(frame.rotation.x))-1);
+    rear.position.y+=rt;
+    body.rotation.x=walking?0:frame.rotation.x;
+    if(!walking)body.position.y=frame.position.y;
     const effort = Math.min(abs(speed)/40,1);
     torso.position.set(0,walking ? .957-.024*gait*abs(cos(phase)) : .911,walking ? 0 : .176);
     torso.rotation.set(walking ? -.047 : -.43-.186*effort,.056*gait*sin(phase), walking ? .035*gait*cos(phase) : lean*.082);
-    if (atDesk) {
+    if (sitting) {
       torso.position.set(0,.519,.015);
-      torso.rotation.set(-.202 + .012*sin(time*2),0,0);
+      torso.rotation.set((playingNow?-.067:-.202) + .012*sin(time*2),0,0);
     }
     helmet.rotation.set(-torso.rotation.x*.89,walking ? 0 : .14*steer,walking ? 0 : -.46*lean);
     stand.visible = walking;
@@ -745,41 +777,42 @@ export function createTourer() {
     head.visible = offDuty;
     head.rotation.set(-.14 + .025*sin(time*1.7),.28 + .07*cos(time*.8),.035);
     if (atDesk) head.rotation.set(-.069, .035*cos(time), .012);
-    desk.visible = atDesk;
+    desk.visible = sitting;
     packed.visible = harness.visible = !offDuty;
     guitar.visible = playingNow;
     for (let i=0;i<2;i++) {
       const s = sides[i], arc = s*sin(phase)*gait;
       const hip = torso.position.clone().add(V(.106*s,0,0));
-      const shoulder = V(.197*s,.436,0).applyQuaternion(torso.quaternion).add(torso.position);
+      const shoulder = V((playingNow&&s>0?.218:.197)*s,.436,playingNow&&s>0?-.024:0).applyQuaternion(torso.quaternion).add(torso.position);
       let ankle, hand;
       if (walking) {
         ankle = V(.132*s, .074 + .113*gait*Math.max(0,s*cos(phase)), -.32*arc);
         hand = V(s*.263,.826 + .054*abs(arc), .266*arc - .053);
         if (atDesk) {
           ankle.set(s*.146,.074,-.311);
-          hand.set(s*.076 + .012*sin(time*3), .805 + .006*sin(time*13*s), -.551+.015*cos(time*5*s));
+          hand.set(s*.076 + .012*sin(time*3), .810 + .004*sin(time*13*s), -.543+.013*cos(time*5*s));
         }
         if (playingNow) {
-          const grip = s < 0 ? V(-.044,.57,-.109) : V(.052 - pluck*.106,.131,-.117);
+          if(sitting)ankle.set(s*.155,.074,-.31);
+          const grip=s<0 ? V(-.04,.709-.031*Math.max(1,...(frets||[])),-.113) : V(.086+(2.5-pluckString)*.012-.036*pluck*pluckDirection,.079,-.149);
           hand = grip.applyQuaternion(guitar.quaternion).add(guitar.position);
         }
       } else {
         ankle = V(s*.219,.405,.306);
-        if (s < 0 || speed < 0) ankle.lerp(V(s*.245,.074,.129),stop);
+        if (s === bootSide || speed < 0) ankle.lerp(V(s*.245,.074,.129),stop);
         hand = V(.302*s,.644,.309).applyQuaternion(fork.quaternion).add(fork.position);
       }
       solve(legs[i],hip,ankle,V(s*(walking ? .047 : .48),.1,-1));
-      solve(arms[i],shoulder,hand,atDesk ? V(s,-.1,.63) : walking ? V(s*.32,-.48,1) : V(s*.42,-1,.267));
+      solve(arms[i],shoulder,hand,playingNow&&s>0 ? V(1,sitting?.468:.17,-1) : atDesk ? V(s,.28,.63) : walking ? V(s*.32,-.48,1) : V(s*.42,-1,.267));
       legs[i].end.rotation.x = walking ? -.18*arc : -.14*(1-stop);
       arms[i].end.rotation.x = walking ? -1.24 : -.23;
       arms[i].end.visible = !offDuty;
       arms[i].bare.visible = offDuty;
       arms[i].bare.position.copy(hand);
       if (playingNow) {
-        arms[i].bare.rotation.set(s < 0 ? 1.34 : -1.14,0,s*.29);
+        arms[i].bare.rotation.set(s < 0 ? 2.06 : -1.85,s < 0 ? .44 : .92,s*.29);
       } else if (atDesk) {
-        arms[i].bare.rotation.set(-.187 + .04*sin(time*13*s),s*.053,0);
+        arms[i].bare.rotation.set(-.226 + .04*sin(time*13*s),s*.053,0);
       }
     }
   }

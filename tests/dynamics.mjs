@@ -150,3 +150,25 @@ if (process.env.RIDE_ENDURANCE === '1') {
     console.log('Ten-day straight-line distance (km)', -b.z / 1000);
   });
 }
+
+test('wet stops, brief countersteer and suspension travel',()=>{
+  const b={...createBike(),speed:20,gear:3,rpm:7350}
+  const c=advance({...b},{turn:1},5*STEP)
+  assert.ok(c.steer<0&&c.lean>0)
+  assert.ok(advance(c,{turn:1},.35).steer>0)
+  const stops=[0,1,2].map(i=>{
+    const input={brake:1,wetness:+(i>0),asphalt:i<2}
+    const t=advance({...b},input,.2)
+    assert.ok(t.frontLoad>.58&&t.frontTravel>.01&&t.rearTravel<0)
+    advance(t,input,9);assert.equal(t.speed,0);assert.ok(Math.abs(t.frontTravel)<.0001)
+    return -t.z
+  })
+  assert.ok(stops[0]<25&&stops[1]>30&&stops[2]>45)
+  for(const speed of [-1.45,1])assert.equal(advance({...createBike(),speed},{grade:Math.sign(speed)*-.45,wetness:1,asphalt:false,brake:1},3).speed,0)
+})
+test('bridge probes retain separate IDs, grip and height',()=>{
+  const calls=[],land={surface(x,z,h,id){calls.push(id);return {height:12-.18*z,normal:{x:-.08,y:1,z:.18},asphalt:z<0,surfaceId:z<0?'deck':'verge'}}}
+  const b=createBike();stepBike(b,{land});stepBike(b,{land})
+  assert.deepEqual(calls.slice(-2),['deck','verge'])
+  assert.ok(Math.abs(b.grade-.18)<1e-6&&b.camber===.08&&b.height===12&&b.frontGrip>b.rearGrip)
+})

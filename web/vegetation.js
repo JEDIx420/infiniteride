@@ -31,13 +31,13 @@ function makeAtlas(random) {
     }
   }
   // A cluster of leaf rosettes. Smaller, brighter leaves catch the upper rim.
-  for (let i=0; i<145; i++) {
-    const r=Math.sqrt(random())*145, a=random()*TAU;
+  for (let i=0; i<88; i++) {
+    const r=Math.sqrt(random())*156, a=random()*TAU;
     const x=192+r*Math.cos(a), y=192+r*Math.sin(a);
     const luma=93+y*0.21+random()*60;
-    for(let j=0;j<54;j++) {
+    for(let j=0;j<32;j++) {
       const t=random()*TAU, spread=Math.sqrt(random())*31;
-      leaf(0, x+spread*Math.cos(t), y+spread*Math.sin(t), 5+random()*9,
+      leaf(0, x+spread*Math.cos(t), y+spread*Math.sin(t), 4+random()*9,
         2.5+random()*4.2, t, luma+j*0.9);
     }
   }
@@ -111,7 +111,7 @@ function plantBuilder() {
     const side=polar(width/2,0,angle), rise=V(0,height/2,0);
     const bottom=center.clone().sub(rise), top=center.clone().add(rise);
     quad([bottom.clone().sub(side),bottom.clone().add(side),
-      top.clone().add(side),top.clone().sub(side)],polar(0.52,0.854,angle+Math.PI/2),
+      top.clone().add(side),top.clone().sub(side)],[polar(.51,.86,angle+2.72),polar(.51,.86,angle+.42),polar(.19,.98,angle+.42),polar(.19,.98,angle+2.72)],
       color,cell,0,cell===3?0.76:1,cell===2?0.23:0.56);
   }
   function finish() {
@@ -127,7 +127,7 @@ function plantBuilder() {
 
 function makeTree(random, slim) {
   const b=plantBuilder();
-  const bark=new THREE.Color(slim?0xb89b79:0x745338);
+  const bark=new THREE.Color(slim?0xb89b79:0x836950);
   const trunk=V(slim?0.14:-0.23,slim?6.7:3.75,0.12);
   b.stem(V(0,-0.64,0),trunk,slim?0.145:0.248,0.125,bark,8);
   const crown=slim?0x96ae60:0x98b852;
@@ -138,9 +138,13 @@ function makeTree(random, slim) {
     const tip=trunk.clone().add(polar(r, 1.15+h*(slim?5.9:3.9),a));
     const base=trunk.clone().add(V(0,-0.55+h*0.65,0));
     b.stem(base,tip,0.112,0.028,bark,4);
-    const width=(slim?3.75:5.35)*(1-h*0.26);
+    const width=(slim?3.02:4.66)*(1-h*0.26);
     const tint=new THREE.Color(crown).multiplyScalar(0.68+random()*0.5+h*0.35);
-    for (let j=0;j<3;j++) b.tuft(tip,width,width*(slim?1.14:0.77),a+j*Math.PI/3,tint);
+    for(let k=0;k<3;k++){
+      const twig=tip.clone().add(polar(width*.32,.83*Math.sin(i+k),a+k*2.1))
+      b.stem(tip,twig,.043,.009,bark,4)
+      for(let j=0;j<2;j++)b.tuft(twig,width*.76,width*(slim?.71:.39),k+j*1.62,tint)
+    }
   }
   return b.finish();
 }
@@ -192,7 +196,10 @@ function reflector(){
 
 export function createVegetation(random) {
   const atlas=makeAtlas(random);
-  const material=new THREE.MeshLambertMaterial({map:atlas,vertexColors:true,side:THREE.DoubleSide,alphaTest:0.42});
+  const material=new THREE.MeshLambertMaterial({map:atlas,vertexColors:true,side:THREE.DoubleSide,alphaTest:0.25});
+  material.onBeforeCompile=s=>{
+    s.fragmentShader=s.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal*=faceDirection;')
+  }
   const geometries={
     shade:makeTree(random,false), eucalyptus:makeTree(random,true), palm:makePalm(random),
     tea:makeGroundCover('tea'), grass:makeGroundCover('grass'), bloom:makeGroundCover('bloom'), marker:reflector()
@@ -212,7 +219,7 @@ export function createVegetation(random) {
         transform.scale.set(sx,sy,sz);
         transform.updateMatrix();
         batch.setMatrixAt(i,transform.matrix);
-        if(tint) batch.setColorAt(i,tint);
+        if(tint) batch.setColorAt(i,tint.toArray?tint:new THREE.Color(tint.r,tint.g,tint.b));
       }
       group.add(batch);
     }

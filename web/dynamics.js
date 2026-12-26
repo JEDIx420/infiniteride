@@ -4,7 +4,9 @@ export const MAX_SPEED = 160 / 3.6;
 
 const G = 9.81;
 const WHEELBASE = 1.365;
-const MASS = 265;
+const MASS = 174 + 76 + 15; // Bike, geared rider and luggage including instrument
+const STATIC_FRONT = .47;
+const CG_HEIGHT = .57;
 const IDLE = 1700;
 const REAR_RADIUS = 0.304;
 const REVERSE_SPEED = 1.45; // foot-powered
@@ -20,7 +22,10 @@ export function createBike() {
   return {
     x: 0, z: 0, yaw: 0, speed: 0, lean: 0, steer: 0, rpm: IDLE, gear: 1,
     pitch: 0, pitchRate: 0, rollRate: 0, throttle: 0, bar: 0, shiftTime: 0,
-    acceleration: 0, lateral: 0, traction: 0, yawRate: 0,
+    acceleration: 0, lateral: 0, traction: 0, yawRate: 0, brake: 0,
+    torque: 0, load: 0, slip: 0, grade: 0, camber: 0, wetness: 0, asphalt: 1,
+    frontLoad: STATIC_FRONT, frontGrip: 0, rearGrip: 0, frontTraction: 0, rearTraction: 0,
+    frontTravel: 0, rearTravel: 0, frontVelocity: 0, rearVelocity: 0,
   };
 }
 
@@ -54,31 +59,65 @@ function driveForce(b, gas, dt) {
   const revs = Math.max(IDLE + 1700 * b.throttle, wheelRpm * ratio);
   b.rpm = damp(b.rpm, Math.min(10500, revs), 18, dt);
   const clutch = clamp(1 - b.shiftTime / 0.135, 0, 1);
-  const thrust = torque(b.rpm) * ratio * 0.91 * b.throttle * clutch / REAR_RADIUS;
+  b.torque = torque(b.rpm) * b.throttle * clutch;
+  b.load = b.torque / 29;
+  const thrust = b.torque * ratio * .91 / REAR_RADIUS;
   const overrun = Math.max(0, b.rpm - IDLE) * 0.032 * (1 - b.throttle);
   return thrust - overrun;
 }
 
-// Source of steering intent changes smoothly from mechanical lock to lean.
-// At speed the actual turn builds with the rider's roll, not instantly on keydown.
-function corner(b, turn, speed, grip, longitudinal, dt) {
+// Project axle spacing horizontally. Keep each wheel on its own deck at crossings.
+export function sampleWheels(b, land) {
+  const sn = Math.sin(b.yaw), cs = Math.cos(b.yaw);
+  const half = WHEELBASE * .5 / Math.sqrt(1 + b.grade * b.grade);
+  function contact(distance, hint, id) {
+    const x = b.x - sn * distance, z = b.z - cs * distance;
+    if (land.surface) return land.surface(x, z, hint ?? b.height, id ?? b.surfaceId);
+    const asphalt = land.roadDistance(x, z) < 4.2;
+    return { height: land.ground(x, z), asphalt, grip: asphalt ? .98 : .56 };
+  }
+  const front = contact(half, b.frontHeight, b.frontSurfaceId);
+  const rear = contact(-half, b.rearHeight, b.rearSurfaceId);
+  const bank = n => n ? (sn * n.z - cs * n.x) / Math.max(.1, n.y) : 0;
+  return {front, rear, grade: (front.height - rear.height) / (2 * half),
+    height: (front.height + rear.height) / 2,
+    camber: .5 * (bank(front.normal) + bank(rear.normal))};
+}
+
+function grip(previous, mu, asphalt, wet, dt) {
+  const target = (mu ?? (asphalt ? .98 : .56)) * (1 - wet * (asphalt ? .31 : .36));
+  return previous ? damp(previous, target, target < previous ? 45 : 24, dt) : target;
+}
+
+function corner(b, turn, speed, side, bank, dt) {
   b.bar = damp(b.bar, turn, 15, dt);
-  const v2 = speed * speed;
-  const sideBudget = Math.sqrt(Math.max(0, grip * grip - longitudinal * longitudinal));
-  const maxSide = Math.min(8.05, sideBudget);
-  const targetCurve = b.bar * Math.min(LOCK, maxSide / Math.max(v2, 0.001));
-  const targetLean = Math.atan(targetCurve * v2 / G);
+  const v2 = speed * speed, divisor = Math.max(v2, .001);
+  const limit = Math.min(LOCK * v2, 8.05);
+  const lo = Math.max(-limit, bank - side), hi = Math.min(limit, bank + side);
+  const demand = b.bar * (b.bar < 0 ? -lo : hi);
+  const targetLean = Math.atan(demand / G);
   b.rollRate += (175 * (targetLean - b.lean) - 25 * b.rollRate) * dt;
   b.rollRate = clamp(b.rollRate, -2.45, 2.45);
-  b.lean = clamp(b.lean + b.rollRate * dt, -0.70, 0.70);
-
-  const rollCurve = G * Math.tan(b.lean) / Math.max(v2, 0.001);
+  b.lean = clamp(b.lean + b.rollRate * dt, -.70, .70);
+  // Initial countersteer fades as lean catches up. At walking pace the bars set the arc.
+  const counter = (targetLean - b.lean) * 4.1 * clamp((speed - 4) / 6, 0, 1);
   const weight = clamp((speed - 2) / 4, 0, 1);
-  const curveLimit = Math.min(LOCK, maxSide / Math.max(v2, 0.001));
-  const curve = clamp(targetCurve + weight * (rollCurve - targetCurve), -curveLimit, curveLimit);
-  b.steer = Math.atan(WHEELBASE * curve);
-  b.lateral = v2 * curve;
+  b.lateral = clamp(demand + weight * (G * Math.tan(b.lean) - demand) - counter, lo, hi);
+  const curve = b.lateral / divisor;
+  b.steer = speed < .05 ? b.bar * .53 : Math.atan(WHEELBASE * curve);
   return curve;
+}
+
+function suspension(b, incline, transfer, frontBump, rearBump, dt) {
+  const front = clamp(.155 * transfer, -.035, .065);
+  const rear = clamp(-.108 * transfer, -.035, .052);
+  b.frontVelocity += (490 * (front - b.frontTravel) - 32 * b.frontVelocity) * dt + frontBump;
+  b.rearVelocity += (385 * (rear - b.rearTravel) - 28 * b.rearVelocity) * dt + rearBump;
+  b.frontTravel = clamp(b.frontTravel + b.frontVelocity * dt, -.035, .065);
+  b.rearTravel = clamp(b.rearTravel + b.rearVelocity * dt, -.035, .052);
+  const pitch = incline + Math.atan((b.rearTravel - b.frontTravel) / WHEELBASE);
+  b.pitchRate = (pitch - b.pitch) / dt;
+  b.pitch = pitch;
 }
 
 /**
@@ -87,14 +126,40 @@ function corner(b, turn, speed, grip, longitudinal, dt) {
  * at yaw zero. Positions stay in world metres even when rendering rebases.
  */
 export function stepBike(b, controls, dt = STEP) {
-  const { asphalt = true, reverse = false } = controls;
-  const grade = clamp(controls.grade ?? 0, -0.45, 0.45);
+  const { land, reverse = false } = controls;
+  const wheels = land && sampleWheels(b, land);
+  const front = wheels?.front, rear = wheels?.rear;
+  const asphalt = rear?.asphalt ?? controls.asphalt ?? true;
+  const frontPaved = front?.asphalt ?? asphalt;
+  const grade = clamp(wheels?.grade ?? controls.grade ?? 0, -.45, .45);
+  let frontBump = 0, rearBump = 0;
+  if (wheels) {
+    if (b.frontHeight !== undefined) {
+      const rise = b.speed * dt * Math.sin(Math.atan(b.grade));
+      frontBump = clamp(front.height - b.frontHeight - rise, -.024, .024) * 14;
+      rearBump = clamp(rear.height - b.rearHeight - rise, -.024, .024) * 14;
+    }
+    b.height = wheels.height;
+    b.frontHeight = front.height;
+    b.rearHeight = rear.height;
+    b.frontSurfaceId = front.surfaceId;
+    b.rearSurfaceId = rear.surfaceId;
+    b.surfaceId = b.speed < 0 ? rear.surfaceId : front.surfaceId;
+  }
+  b.grade = grade;
+  b.camber = clamp(wheels?.camber ?? controls.camber ?? 0, -.18, .18);
+  b.asphalt = +asphalt;
+  b.wetness = clamp(controls.wetness ?? 0, 0, 1);
+  b.frontGrip = grip(b.frontGrip, front?.grip, frontPaved, b.wetness, dt);
+  b.rearGrip = grip(b.rearGrip, rear?.grip, asphalt, b.wetness, dt);
   const turn = clamp(controls.turn ?? 0, -1, 1);
   const brake = clamp(controls.brake ?? 0, 0, 1);
   const gas = brake || reverse ? 0 : clamp(controls.throttle ?? 0, 0, 1);
   const incline = Math.atan(grade);
   const gravity = G * Math.sin(incline);
-  const grip = (asphalt ? 0.98 : 0.56) * G * Math.cos(incline);
+  const normal = G * Math.cos(incline) / Math.sqrt(1 + b.camber * b.camber);
+  const bank = normal * b.camber;
+  b.brake = brake || (reverse && b.speed > 0 ? .61 : 0);
   const v = b.speed;
   const speed = Math.abs(v);
   const drive = driveForce(b, gas, dt) / MASS;
@@ -114,12 +179,30 @@ export function stepBike(b, controls, dt = STEP) {
     requested = asphalt ? drive : Math.min(drive, dirtLimit);
   }
 
-  const longitudinal = clamp(requested, -0.90 * grip, 0.84 * grip);
-  const curve = corner(b, turn, speed, grip, longitudinal, dt);
-  b.traction = Math.hypot(longitudinal, b.lateral) / grip;
+  // Proportion braking by tyre capacity. Torque reaches only the rear wheel.
+  const transfer = clamp(-(b.acceleration + gravity) * CG_HEIGHT / (normal * WHEELBASE), -.31, .40);
+  b.frontLoad = damp(b.frontLoad, STATIC_FRONT + transfer, 22, dt);
+  const f = b.frontGrip * normal * b.frontLoad;
+  const r = b.rearGrip * normal * (1 - b.frontLoad);
+  const driving = requested > 0 && !pushing;
+  const longitudinal = clamp(requested, -.90 * (f + r), driving ? .99 * r : .9 * (f + r));
+  const fx = driving ? 0 : longitudinal * f / (f + r);
+  const rx = longitudinal - fx;
+  const fy = Math.sqrt(Math.max(0, f * f - fx * fx));
+  const ry = Math.sqrt(Math.max(0, r * r - rx * rx));
+  const side = fy + ry;
+  const curve = corner(b, turn, speed, side, clamp(bank, -side, side), dt);
+  const share = (b.lateral - clamp(bank, -side, side)) / Math.max(.0001, side);
+  b.frontTraction = Math.hypot(fx, fy * share) / f;
+  b.rearTraction = Math.hypot(rx, ry * share) / r;
+  b.traction = Math.max(b.frontTraction, b.rearTraction);
+  b.slip = damp(b.slip, speed < .1 ? 0 : clamp(Math.abs(requested - longitudinal) / G, 0, 1), 15, dt);
   const resistance = pushing ? 0 : rolling + aero;
   const accel = longitudinal - gravity - resistance;
-  const next = v + accel * dt;
+  // The rider can brace at walking pace even on a slope beyond wet tyre grip.
+  const assisted = pushing && (!reverse || brake) ? Math.max(accel, .75) :
+    !pushing && (brake || reverse) ? Math.min(accel, -.8 * (brake || .6)) : accel;
+  const next = v + assisted * dt;
   // Hold a stopped bike on grades and never switch direction in one tick.
   if (pushing) {
     b.speed = clamp(next, -REVERSE_SPEED, 0);
@@ -142,9 +225,6 @@ export function stepBike(b, controls, dt = STEP) {
   b.yaw += delta;
   if (Math.abs(b.yaw) > Math.PI) b.yaw = Math.atan2(Math.sin(b.yaw), Math.cos(b.yaw));
 
-  // Damped pitch cue. Compression and rebound are visual, not contact forces.
-  const pitch = incline + clamp(b.acceleration * 0.006, -0.055, 0.04);
-  b.pitchRate += (230 * (pitch - b.pitch) - 23 * b.pitchRate) * dt;
-  b.pitch += b.pitchRate * dt;
+  suspension(b, incline, b.frontLoad - STATIC_FRONT, frontBump, rearBump, dt);
   return b;
 }

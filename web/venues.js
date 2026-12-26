@@ -17,11 +17,35 @@ const sphere = new THREE.SphereGeometry(0.5, 10, 7);
 const pot = new THREE.CylinderGeometry(0.5, 0.34, 1, 14);
 const upright = new THREE.Vector3(0, 1, 0);
 const matte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
+// Grain follows each board's long axis. Break up the polished surfaces
+// with knots, pores and dark seams without adding a draw per board.
+function timber(){
+  let seed=1873
+  const random=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296)
+  const bytes=new Uint8Array(512*512*4)
+  for(let j=0;j<512;j++){
+    const line=random()*26
+    for(let i=0;i<512;i++){
+      const dx=i/512,dy=j/512
+      const knot=Math.exp(-((dx-.53)**2*71+(dy-.52)**2*182))
+      const t=dy+.003*Math.sin(dx*6.283)+.037*knot+.002*Math.cos(dy*38+dx*12.566)
+      const value=188+line+19*Math.sin(t*339.29)+15*Math.sin(t*100.53)+random()*25-46*knot
+      const n=(j*512+i)*4
+      bytes[n]=Math.min(255,value+10);bytes[n+1]=value;bytes[n+2]=value*.94;bytes[n+3]=255
+    }
+  }
+  const map=new THREE.DataTexture(bytes,512,512)
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;map.colorSpace=THREE.SRGBColorSpace
+  map.generateMipmaps=true;map.minFilter=THREE.LinearMipmapLinearFilter;map.magFilter=THREE.LinearFilter
+  map.anisotropy=4;map.needsUpdate=true
+  return new THREE.MeshStandardMaterial({map,bumpMap:map,bumpScale:.008,vertexColors:true,roughness:.59})
+}
+const wood=timber()
 const lamps = new THREE.MeshBasicMaterial({ vertexColors: true });
 const chrome = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.43, roughness: 0.30 });
 
 export function batch(material=matte) {
-  const pos = [], normals = [], indices = [], colors = [];
+  const uv=[], pos = [], normals = [], indices = [], colors = [];
   const matrix = new THREE.Matrix4(), normalMatrix = new THREE.Matrix3();
   const point = new THREE.Vector3(), tint = new THREE.Color();
   return {
@@ -34,6 +58,10 @@ export function batch(material=matte) {
       for (let i = 0; i < position.count; i++) {
         point.fromBufferAttribute(position, i).applyMatrix4(matrix);
         pos.push(point.x, point.y, point.z);
+        if(material===wood){
+          const horizontal=size.x>=size.y
+          uv.push((horizontal?point.x:point.y)*.57+(start%71)*.27,(horizontal?point.y:point.x)*2.3+point.z*1.91)
+        }
         point.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
         normals.push(point.x, point.y, point.z);
         colors.push(tint.r, tint.g, tint.b);
@@ -46,6 +74,7 @@ export function batch(material=matte) {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      if(uv.length)geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2))
       geo.setIndex(indices);
       const mesh = new THREE.Mesh(geo, material);
       mesh.receiveShadow = mesh.castShadow = material !== lamps;
@@ -88,13 +117,15 @@ export function makeVenue(kind, district='Monsoon hills') {
   if (!Object.hasOwn(names, kind)) throw new Error('Unknown venue ' + kind);
   const group = new THREE.Group();
   group.name = names[kind][0];
-  const solid = batch(matte), bright = batch(lamps), metal = batch(chrome);
+  const boards=batch(wood), solid = batch(matte), bright = batch(lamps), metal = batch(chrome);
   const vec = (x, y, z) => new THREE.Vector3(x, y, z);
   const rot = (x = 0, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
   function box(x,y,z,w,h,d,color,tilt = 0, layer = solid) {
+    if(layer===solid && (color===teak||color===dark||color===oak))layer=boards
     layer.add(cube, vec(x,y,z), vec(w,h,d), color, rot(tilt));
   }
   function cyl(x,y,z,w,h,color, layer = solid, shape = drum) {
+    if(layer===solid && (color===teak||color===dark||color===oak))layer=boards
     layer.add(shape, vec(x,y,z), vec(w,h,w), color, rot());
   }
   function rod(a,b,width,color,layer = solid) {
@@ -224,6 +255,14 @@ export function makeVenue(kind, district='Monsoon hills') {
     const ceiling=inn?3.45:height;
     box(0,.344,-6.11,10,.055,4.5,teak);
     box(0,(height+.37)/2,-8.24,10,height-.37,.18,finish);
+    for(let i=0;i<13;i++){
+      const x=-4.62+i*.77
+      for(let j=0;j<6;j++){
+        const z=-4.2-j*.7
+        box(x,.373,z,.755,.023,.68,(i+j)%2?0x9c5134:0x8d4431)
+        for(const sign of [-1,1])box(x+sign*.342,.387,z,.012,.003,.614,0xb87352)
+      }
+    }
     box(0,ceiling,-6.1,10,.12,4.5,dark);
     if(inn)box(0,4.97,-6.1,10,3,4.5,cream);
     box(0,3,-3.88,2, .86,.15,finish);
@@ -291,7 +330,7 @@ export function makeVenue(kind, district='Monsoon hills') {
         for (const j of [-1,0,1]) box(signX*5.08,y,-6.1+j*0.63,0.05,1.45,0.059,dark);
         box(signX*5.07,y-0.82,-6.1,0.35,0.1,3.02,teak);
       }
-      plant(signX*4.38,0.372,-1.99,1.28);
+      plant(signX*4.38,0.372,-1.64,signX>0?.35:1.04);
       plant(signX*5.37,0,-3.03,1.92);
       for (const cx of [1.78,4.92]) column(signX*cx,-1.36,0.35,height);
     }
@@ -417,10 +456,11 @@ export function makeVenue(kind, district='Monsoon hills') {
       signGroup.rotation.y=side*Math.PI*.5;
       group.add(signGroup);
       letterboard(signGroup,kind,0,0,.053,2.16,.54);
+      const reverse=signGroup.clone();reverse.rotation.y+=Math.PI;group.add(reverse);
       box(4.94*side,2.57,-1.67,.098,.62,2.24,dark);
       rod([4.94*side,2.2,-2.51],[4.94*side,0,-2.51],.094,teak);
     }
   }
-  for (const layer of [solid,bright,metal]) layer.finish(group);
+  for (const layer of [solid,boards,bright,metal]) layer.finish(group);
   return group;
 }

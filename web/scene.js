@@ -93,25 +93,25 @@ export function setup(canvas,user,photo=async()=>{}) {
       const wide=camera.aspect>1.08
       const portrait=clamp(1/camera.aspect-1,0,1.55)
       const speed=abs(bike.speed)
-      const angle=follow+orbit+(intro?-.84+(!user.reduced?.064*sin(time*.135):0):playing?2.79:working?-.89:mode==='break'?2.51:0)
+      const angle=follow+orbit+(intro?-.84+(!user.reduced?.064*sin(time*.135):0):playing?2.79:working?-.54:mode==='break'?2.51:0)
       const r=intro?(wide?max(3.39,4.93/camera.aspect):max(4.05,2.64/camera.aspect)):playing?(wide?2.62:3.68):working?(wide?2.44:3.34):walking?3.28:4.44+speed*.033+portrait*.66
       let d=r
-      const y=intro?1.11:playing?1.11:working?1.23:walking?1.89:1.73+speed*.004
+      const y=intro?1.11:playing?1.11:working?1.44:walking?1.89:1.73+speed*.004
       if(!intro)for(let i=2;i<=13;i++){
         const l=r*i/13,u=p.x+sin(angle)*l,v=p.z+cos(angle)*l
-        if(blocked(u,v,.086,false,true)||land.ground(u,v)>h+y+tilt-.18){d=max(.56,l-.27);break}
+        if(blocked(u,v,.086,false,true)||land.ground(u,v,h,p.surfaceId)>h+y+tilt-.18){d=max(.56,l-.27);break}
       }
       boom=changed||d<boom?d:boom+(d-boom)*(1-exp(-dt*6))
       const shoulder=walking&&!venue&&!playing?user.shoulder*.33:0
       const dx=sin(angle)*boom+cos(angle)*shoulder,dz=cos(angle)*boom-sin(angle)*shoulder
-      camera.position.set(x+dx,max(h+y+tilt,land.ground(p.x+dx,p.z+dz)+.32),z+dz)
+      camera.position.set(x+dx,max(h+y+tilt,land.ground(p.x+dx,p.z+dz,h,p.surfaceId)+.32),z+dz)
       const ahead=walking||intro?0:1.92+speed*.082
-      const centre=intro?.96:working?1.02:playing?(venue?.94:1.29):walking?1.25:1.01
+      const centre=intro?.96:working?1.15:playing?(venue?.94:1.29):walking?1.25:1.01
       target.set(x-sin(angle)*ahead,h+centre+(walking||intro?0:clamp(pitch*2,-.22,.22)),z-cos(angle)*ahead)
       camera.lookAt(target)
       camera.fov=intro?44:walking?46:49+(user.reduced?0:speed*.122)
       if(intro&&wide)camera.rotateY(min(.218,camera.aspect*.138))
-      if((playing||working)&&wide)camera.rotateY(working?.148:-.195)
+      if((playing||working)&&wide)camera.rotateY(working?.142:-.195)
       if(!wide&&intro)camera.rotateX(-.132)
       if((working||playing)&&!wide)camera.rotateX(-.154)
       if(!walking&&!intro&&!user.reduced)camera.rotateZ(bike.lean*user.roll)

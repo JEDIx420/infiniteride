@@ -68,3 +68,21 @@ test('rider pose states remain finite and five venues contain meshes',()=>{
     scene.traverseVisible(child=>assert.ok(child.matrixWorld.elements.every(Number.isFinite)))
   }
 })
+
+test('suspension preserves wheel contact and boot clearance',()=>{
+  const {bike,rider,pose}=createTourer(),v=new THREE.Vector3()
+  function low(obj){
+    let h=Infinity
+    obj.traverseVisible(m=>{
+      const a=m.geometry?.attributes.position
+      if(a)for(let i=0;i<a.count;i++)h=Math.min(h,v.fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld).y)
+    })
+    return h
+  }
+  for(const [frontTravel,rearTravel] of [[0,0],[.045,-.019],[-.02,.035],[.089,-.044]])for(let j=-70;j<=70;j++){
+    pose({speed:20,lean:j/100,steer:j/1000,time:j/60,frontTravel,rearTravel})
+    bike.updateMatrixWorld();rider.updateMatrixWorld()
+    for(const side of ['Front','Rear'])assert.ok(Math.abs(low(bike.getObjectByName(side+' wheel')))<.002)
+    for(const side of ['Left','Right'])assert.ok(low(rider.getObjectByName(side+' boot'))>.065)
+  }
+})

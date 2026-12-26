@@ -163,3 +163,14 @@ body.reduced *{transition:none!important;animation:none!important}
 @media(max-width:374px){#tools #clock{font-size:9px}.steer,.pedals{gap:4px}#move button{min-width:52px;padding:0 9px}}
 @media(max-height:520px){#intro{bottom:auto;top:48%;transform:translateY(-50%)}#intro h1{font-size:17vh}#overlay{padding:12px var(--edge)}#session strong{font-size:25px}#exposure{position:absolute;right:var(--edge);top:42%;flex-direction:column}#finder .grid{width:70%}#finder{padding-top:8px;padding-bottom:10px}}
 
+
+#guitar{background:linear-gradient(0deg,#0e191af7,#1019188f);box-shadow:none;border-radius:24px;max-height:95dvh}
+#guitar .string{width:100%;justify-content:start;min-height:0;padding:0 6px;background:none;backdrop-filter:none;border-radius:0}
+#guitar .string.hit{color:white}
+#tuning{display:flex;gap:2px;justify-content:space-between;margin-top:8px}
+#tuning button{font-size:12px;padding:0 6px;background:none;color:#ebdfcc}
+#tuning [aria-pressed=true]{color:var(--gold);text-decoration:underline}
+body.left #guitar{left:var(--edge);right:auto}
+#chords button:nth-child(3),#chords button:nth-child(4){translate:0 -6px}
+@media(max-height:440px){#guitar{width:min(480px,60vw);padding-block:6px}#tuning{margin:0}#gig{font-size:19px}#chords button{min-height:40px}#guitar .string{height:20px}}
+@media(max-width:420px){#guitar{padding:8px 12px}#guitar .string{height:27px}#guitar #playHint{display:none}#guitar #chords button{font-size:14px}}

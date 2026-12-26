@@ -66,20 +66,25 @@ function materials(seed){
   });
   const road=new THREE.MeshStandardMaterial({map:asphalt,roughness:0.73,side:THREE.DoubleSide});
   const ground=new THREE.MeshLambertMaterial({map:soil,vertexColors:true});
-  return {road,ground,dispose(){road.dispose();ground.dispose();asphalt.dispose();soil.dispose();}};
+  const pores=texture(256,256,(u,v,b,i)=>{
+    const w=TAU*(5*u+v),l=TAU*(2*v+u)
+    b[i]=b[i+1]=b[i+2]=clamp(180+76*Math.sin(w+Math.sin(l*2))+53*Math.sin(l*3)+(random()-.5)*50,54,255)
+  })
+  pores.colorSpace=THREE.NoColorSpace;road.roughnessMap=pores;road.bumpMap=asphalt;road.bumpScale=.004
+  return {road,ground,dispose(){pores.dispose();road.dispose();ground.dispose();asphalt.dispose();soil.dispose();}};
 }
 
 // Every junction owns the south link and optionally the east link. All valleys
 // have a through route. At least one connection across each pair every three rows.
-export function createRoads(worldSeed) {
+export function createRoads(worldSeed,version=2) {
   const seed=Number.isFinite(worldSeed)?worldSeed|0:
     [...String(worldSeed)].reduce((n,char)=>Math.imul(n,31)+char.codePointAt(0)|0,7);
   const unit=(i,j,ch)=>hash(seed,i,j,ch)/4294967296;
   const jitter=(i,j,ch)=>unit(i,j,ch)*2-1;
-  const hasEast=(i,j)=>(j===0 && (i===0 || i===-1)) || (j+i)%3===0 || unit(i,j,11)<0.39;
+  const hasEast=(i,j)=>(version===2&&j===0)||(j===0 && (i===0 || i===-1)) || (j+i)%3===0 || unit(i,j,11)<0.39;
   const junction=(i,j)=>{
     const fixed=i===0 && (j===0 || j===1);
-    return [i*SIZE+(fixed?0:23*jitter(i,j,10)),j*SIZE+FIRST+(fixed?0:24*jitter(i,j,9))];
+    return [i*SIZE+(fixed?0:(version===2?42:23)*jitter(i,j,10)),j*SIZE+FIRST+(fixed?0:(version===2?40:24)*jitter(i,j,9))];
   };
   function edge(i,j,east) {
     if(east && !hasEast(i,j)) return null;
@@ -91,6 +96,11 @@ export function createRoads(worldSeed) {
     for(let n=0;n<=STEPS;n++) {
       const t=n/STEPS, wave=Math.sin(Math.PI*t)**2, along=offset+length*t;
       let across=start[cross]+(end[cross]-start[cross])*smooth(t)+wave*(bend+sway*Math.sin(TAU*t));
+      if(version===2&&i===0&&j===-1&&!east)across+=56*wave*Math.sin(TAU*t);
+      if(version===2&&Math.abs(across-(east?j*SIZE+FIRST:i*SIZE))>66){
+        const base=east?j*SIZE+FIRST:i*SIZE;
+        across=base+Math.sign(across-base)*(66+9*Math.tanh((Math.abs(across-base)-66)/9))
+      }
       if(i===0 && j===0 && !east) {
         // One composed opening bend. At spawn, position and tangent face north.
         const s=along<0 ? -along/132 : along/156;
@@ -105,19 +115,20 @@ export function createRoads(worldSeed) {
   }
   function stop(i,j,link) {
     const intro=i===0 && j===0;
-    if(!intro && unit(i,j,5)>0.56) return null;
+    const special=version===2&&({'0:-1':'view','-1:0':'coffee','1:0':'fuel','0:1':'lodge','1:-1':'view'})[key(i,j)];
+    if(!intro && !special && unit(i,j,5)>0.56) return null;
     const n=intro?30:32+Math.floor(unit(i,j,6)*32);
     const [x,z]=link.points[n], [a,b]=link.points[n-1], [c,d]=link.points[n+1];
     const sign=intro || unit(i,j,7)<0.5 ? 1 : -1;
     const yaw=Math.atan2(sign*(d-b),sign*(a-c));
-    const kind=intro?'cafe':['coffee','view','lodge','cafe','fuel'][Math.floor(unit(i,j,8)*5)];
-    return {id:seed+':'+key(i,j),kind,x:x-Math.sin(yaw)*9,z:z-Math.cos(yaw)*9,yaw};
+    const kind=special||(intro?'cafe':['coffee','view','lodge','cafe','fuel'][Math.floor(unit(i,j,8)*5)]);
+    return {id:(version===2?'2:1:':'')+seed+':'+key(i,j),region:version===2?district(x,z):'Monsoon hills',kind,x:x-Math.sin(yaw)*9,z:z-Math.cos(yaw)*9,yaw};
   }
   function plan(i,j) {
     const south=edge(i,j,false), east=edge(i,j,true), north=edge(i,j-1,false);
     const links=[south,east,north,edge(i-1,j,true)].filter(Boolean);
     const place=stop(i,j,south), pads=[place,stop(i,j-1,north)].filter(Boolean);
-    return {i,j,seed,cx:i*SIZE,cz:j*SIZE+FIRST,links,owned:east?[south,east]:[south],place,pads};
+    return {i,j,seed,version,cx:i*SIZE,cz:j*SIZE+FIRST,links,owned:east?[south,east]:[south],place,pads};
   }
   return {seed,plan,edge};
 }
@@ -155,7 +166,7 @@ function clearance(plan,x,z,exact=false) {
 
 // Wide undulations remain gentle on road. Narrow hills soften toward every road
 // and stop, using neighbouring pads on both sides of a boundary.
-function grade(x,z) {
+export function grade(x,z) {
   return Math.sin(x/410)*6+Math.sin(z/290)*5+Math.sin((x+z)/144)*1.95+Math.sin((x-z)/98)*0.85;
 }
 function padDistance(plan,x,z) {
@@ -179,6 +190,15 @@ function roadHeight(plan,x,z) {
   }
   return y;
 }
+export function district(x,z){
+  const i=Math.round((x+110*Math.sin(z/210))/860),j=Math.round((z+126*Math.sin(x/260))/840)
+  return ['Monsoon hills','Reservoir','Laterite coast','Rain forest','Dry plateau','Hill town'][((i+3*j+(j>0?1:0))%6+6)%6]
+}
+function ridgeAt(x,z){
+  return Math.cos(x/49-z/66)*.45+Math.sin(x/77+z/52)*.38+Math.sin(x/25+z/31)*.11+Math.cos(x/16-z/19)*.06
+}
+const relief=(x,z,heat,version)=>(25+14*(1-heat))*(version===2?1+1.28*smooth(clamp((Math.hypot(x,z)-190)/600)):1)
+const basin=(x,z)=>Math.hypot((x-422)*.81,z+276+18*Math.sin(x/52))
 function region(x,z,seed) {
   // Broad climate bands wrap around road choices, never the other way around.
   const phase=(seed&1023)/1024;
@@ -193,7 +213,7 @@ function meshBuffer(positions,uv,index,colors) {
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   if(colors) g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  g.setIndex(index);
+  g.setIndex(ArrayBuffer.isView(index)?new THREE.BufferAttribute(index,1):index);
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;
@@ -206,10 +226,11 @@ function addSurface(group,g,mat,name) {
   return mesh;
 }
 
-function growTerrain(plan,group,material) {
+const cut=(x,z)=>smooth(clamp((28-Math.abs(x-108))/15))*smooth(clamp((125-Math.abs(z+132))/42))
+function bakeTerrain(plan) {
   const positions=[],uv=[],indices=[],colors=[],heights=[];
   const stride=GRID+1;
-  const deep=new THREE.Color(0x457444), tea=new THREE.Color(0x9bb14d);
+  const deep=new THREE.Color(0x375833), tea=new THREE.Color(0x758540);
   const ochre=new THREE.Color(0xc89852), laterite=new THREE.Color(0xae693d), gravel=new THREE.Color(0xc69c68);
   const tint=new THREE.Color();
   for(let j=0;j<=GRID;j++) for(let i=0;i<=GRID;i++) {
@@ -218,12 +239,16 @@ function growTerrain(plan,group,material) {
     const space=clearance(plan,x,z), pad=padDistance(plan,x,z);
     const climate=region(x,z,plan.seed);
     const wild=smooth(clamp((Math.min(space,pad-2)-15)/38));
-    const ridge=Math.cos(x/49-z/66)*0.45+Math.sin(x/77+z/52)*0.38
-      + Math.sin(x/25+z/31)*0.11+Math.cos(x/16-z/19)*0.06;
-    const amplitude=25+14*(1-climate.heat);
+    const ridge=ridgeAt(x,z);
+    const amplitude=relief(x,z,climate.heat,plan.version);
     let y=roadHeight(plan,x,z)-0.057+wild*(ridge*amplitude+8);
     // No raised corner of a level forecourt may break through a graded road.
     if (space<11.2 && pad<20) y=Math.min(y,grade(x,z)-0.057);
+    if(plan.version===2&&basin(x,z)<286){
+      const wet=smooth(clamp((151-basin(x,z))/55))*smooth(clamp((Math.min(space,pad-5)-11)/20));
+      y=Math.max(y,-6);y+=(-19-y)*wet;
+    }
+    if(plan.version===2)y+=(grade(x,z)-5.7-y)*cut(x,z)
     const n=heights.length;
     heights.push(y);
     positions.push(px,y,pz); uv.push(px/12,pz/12);
@@ -231,10 +256,14 @@ function growTerrain(plan,group,material) {
       .lerp(ochre,clamp((0.56-climate.moisture)*1.12))
       .lerp(laterite,1-smooth(clamp((space-4)/4)))
       .lerp(gravel,1-smooth(clamp((pad-8)/4)));
+    if(plan.version===2)tint.lerp(gravel,cut(x,z)*.73)
     colors.push(tint.r,tint.g,tint.b);
     if(i&&j) indices.push(n-stride-1,n-1,n,n-stride-1,n,n-stride);
   }
-  addSurface(group,meshBuffer(positions,uv,indices,colors),material,'Hills');
+  return {p:new Float32Array(positions),u:new Float32Array(uv),tri:new Uint16Array(indices),c:new Float32Array(colors),heights:new Float32Array(heights)}
+}
+function sampler(plan,{heights}){
+  const stride=GRID+1
   // Sample the same triangle split as the visible mesh. This keeps pedestrians
   // and vegetation on the terrain at any origin, even between control vertices.
   return (x,z)=>{
@@ -267,11 +296,12 @@ function growRoads(plan,group,material,plants) {
           const bevel=v===0||v===3, side=v<2?-1:1;
           const radius=WIDTH+BORDER+(bevel?0.36:0);
           const x=p[0]+side*sideX*inv*radius,z=p[1]+side*sideZ*inv*radius;
-          const y=grade(x,z)+(link.axis===0?0.009:0)-(bevel?0.30:0);
+          const y=grade(x,z)+(link.axis===0?0.009:0)-(bevel?0.30+(plan.version===2?.54*cut(x,z):0):0);
           positions.push(x-plan.cx,y,z-plan.cz);
           const u=bevel?0.04:0.002;
           uv.push(junction ? (side<0?0.14:0.44) : (side<0?u:1-u),
             (travelled+(n===i?0:length))/8.4);
+          if(n===i&&!bevel&&plan.version===2&&cut(x,z)>.04)plants.marker.push([x-plan.cx,y,z-plan.cz,0,2,1.13,2])
           if(n===i&&!bevel&&i%7===3&&!junction){
             const mx=x+side*sideX*inv*0.44, mz=z+side*sideZ*inv*0.44;
             if(padDistance(plan,mx,mz)>13) plants.marker.push([mx-plan.cx,roadHeight(plan,mx,mz),
@@ -289,28 +319,31 @@ function growRoads(plan,group,material,plants) {
 function plantPlot(plan,sample,plants) {
   const random=randomSource(hash(plan.seed,plan.i,plan.j,71));
   const climate=region(plan.cx,plan.cz,plan.seed);
+  const d=plan.version===2?district(plan.cx,plan.cz):'Monsoon hills'
+  if(d!=='Monsoon hills')Object.assign(climate,{estate:0,heat:d==='Laterite coast'?1.9:0,moisture:d==='Dry plateau'?0:1})
   const density=0.68+climate.moisture*0.42;
   const green=new THREE.Color(0xf0ffe4), autumn=new THREE.Color(0xf08d47);
-  const garden=new THREE.Color(0xd3eaad);
+  const garden=new THREE.Color(0xcee676);
   const tint=(a,b)=>a.clone().multiplyScalar(b);
   function add(kind,x,z,angle,sx,sy,sz,color) {
+    if(plan.version===2&&(basin(x,z)<163&&sample(x,z)<-9.95||cut(x,z)>.05))return
     plants[kind].push([x-plan.cx,sample(x,z),z-plan.cz,angle,sx,sy,sz,color]);
   }
   // Estate rows hug hillsides, interspersed with access paths and shade trees.
   const isEstate=random()<climate.estate || (plan.i===0&&plan.j===0);
   if(isEstate){
-    for(let row=0;row<30;row++) {
+    for(let row=0;row<49;row++) {
       if(row%7===6) continue;
       const rowTint=tint(garden,0.64+random()*0.42);
       for(let col=0;col<49;col++){
         const x=plan.cx-HALF+3+col*5.86;
-        const z=plan.cz-HALF+5+row*9.6+4.4*Math.sin(x/40+row*0.25);
+        const z=plan.cz-HALF+5+row*5.77+4.4*Math.sin(x/40+row*0.25);
         if(clearance(plan,x,z)<10||padDistance(plan,x,z)<12) continue;
         add('tea',x,z,-0.11*Math.cos(x/40+row*0.25),1.12,1.12+random()*0.23,1.4,rowTint);
       }
     }
   }
-  const trees=(isEstate?89:170)*density;
+  const trees=(isEstate?89:170)*density*(d==='Rain forest'?1.82:d==='Dry plateau'?.2:1);
   for(let i=0;i<trees;i++) {
     const x=plan.cx+(random()-0.5)*SIZE, z=plan.cz+(random()-0.5)*SIZE;
     const d=clearance(plan,x,z);
@@ -325,6 +358,8 @@ function plantPlot(plan,sample,plants) {
   if(plan.i===0 && plan.j===0) {
     add('shade',-10.6,-17.8,1.38,1.38,1.39,1.38,new THREE.Color(0xeff3df));
     add('palm',11.2,-20.5,2.6,1.16,1.02,1.21,new THREE.Color(0xf3ffe1));
+    add('eucalyptus',7.4,-9,1.4,1.1,1.14,1);add('eucalyptus',9.5,-8.15,.22,.72,.76,.74);
+    add('shade',8,1.2,1,1.1,.88,1.1);
     add('shade',17,-36,2.1,1.56,1.39,1.61,new THREE.Color(0xf9bc61));
   }
   // Border detail is road-local rather than uniform grass across empty valleys.
@@ -338,7 +373,7 @@ function plantPlot(plan,sample,plants) {
           const across=side*(5.27+random()*3.34)/length;
           const along=random();
           const px=x+along*dx+across*dz,pz=z+along*dz-across*dx;
-          if(padDistance(plan,px,pz)<11.8) continue;
+          if(padDistance(plan,px,pz)<11.8||plan.version===2&&cut(px,pz)>.04) continue;
           const type=random()<0.15?'bloom':'grass', size=0.76+random()*1.36;
           // At the border of two plots the road shoulder follows the same grade.
           plants[type].push([px-plan.cx,roadHeight(plan,px,pz)-0.053,pz-plan.cz,
@@ -349,52 +384,79 @@ function plantPlot(plan,sample,plants) {
   }
 }
 
-// A distant, camera-centred paint layer. These meshes have no collisions or map data.
-function makeHorizon(seed) {
-  const positions=[],uv=[],indices=[],colors=[];
-  const haze=new THREE.Color(0xebd9c1), summit=new THREE.Color(0x669397);
-  for(let layer=0;layer<3;layer++) {
-    const count=512, radius=590+layer*118;
-    for(let i=0;i<=count;i++){
-      const a=i*TAU/count, x=Math.sin(a)*radius,z=-Math.cos(a)*radius;
-      const phase=layer*3.62+(seed&255)*0.064;
-      const top=radius*(0.098+0.051*layer+0.045*Math.sin(a*4+phase)
-        +0.033*Math.cos(8*a-phase)+0.016*Math.sin(21*a+phase)+0.006*Math.sin(a*57+phase)
-        +0.002*Math.cos(a*123-phase));
-      const edge=summit.clone().lerp(haze,layer*0.29);
-      const k=positions.length/3;
-      positions.push(x,-120,z,x,top,z); uv.push(0,0,1,1);
-      colors.push(haze.r,haze.g,haze.b,edge.r,edge.g,edge.b);
-      if(i) indices.push(k-2,k-1,k,k-1,k+1,k);
-    }
+// Lower frequency mesh of the same absolute terrain field. Retain a single
+// index buffer between rebases and hide its centre under the detailed plots.
+function makeHorizon(seed,version){
+  const count=259,positions=new Float32Array(count*count*3),colors=new Float32Array(positions.length),indices=[]
+  for(let i=1;i<count;i++)for(let j=1;j<count;j++){
+    const n=i*count+j;indices.push(n-count-1,n-1,n,n-count-1,n,n-count)
   }
-  const mat=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,fog:false});
-  const mesh=new THREE.Mesh(meshBuffer(positions,uv,indices,colors),mat);
-  mesh.name='Distant ridges';
-  return mesh;
+  const geo=new THREE.BufferGeometry()
+  geo.setIndex(indices)
+  geo.setAttribute('position',new THREE.BufferAttribute(positions,3))
+  geo.setAttribute('color',new THREE.BufferAttribute(colors,3))
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,fog:false}))
+  mesh.name='Distant ridges'
+  const summit=new THREE.Color(0x69868a),haze=new THREE.Color(0xe0d8c7),tint=new THREE.Color()
+  let lastX,lastZ
+  mesh.move=(x,z,ox,oz)=>{
+    const cx=Math.round(x/96)*96,cz=Math.round(z/96)*96
+    mesh.position.set(cx-ox,0,cz-oz)
+    if(cx===lastX&&cz===lastZ)return
+    lastX=cx;lastZ=cz
+    for(let i=0;i<count;i++)for(let j=0;j<count;j++){
+      const a=j-129,b=i-129
+      const dx=a*(4+.099*Math.abs(a)),dz=b*(4+.099*Math.abs(b)),X=cx+dx,Z=cz+dz,d=Math.hypot(dx,dz)
+      const n=(i*count+j)*3,r=ridgeAt(X,Z),heat=region(X,Z,seed).heat
+      positions[n]=dx;positions[n+1]=grade(X,Z)-.057+r*relief(X,Z,heat,version)+8-165*(1-smooth(clamp((d-310)/156)))
+      positions[n+2]=dz
+      tint.copy(summit).lerp(haze,clamp((d-160)/1300-.12*r+.075*Math.cos(X/17+Z/9))).toArray(colors,n)
+    }
+    geo.attributes.position.needsUpdate=geo.attributes.color.needsUpdate=true
+    geo.computeBoundingSphere()
+  }
+  return mesh
 }
 
-export function createLandscape(scene,seed=247) {
-  const roads=createRoads(seed), mats=materials(roads.seed);
+export function prepare(seed,version,i,j){
+  const plan=createRoads(seed,version).plan(i,j),field=bakeTerrain(plan)
+  const plants={shade:[],palm:[],eucalyptus:[],tea:[],grass:[],bloom:[],marker:[]}
+  plantPlot(plan,sampler(plan,field),plants)
+  return {plan,field,plants}
+}
+
+export function createLandscape(scene,seed=247,version=2) {
+  const roads=createRoads(seed,version), mats=materials(roads.seed);
   const vegetation=createVegetation(randomSource(hash(roads.seed,122,997,21)));
-  const horizon=makeHorizon(roads.seed);
+  const horizon=makeHorizon(roads.seed,version);
   const balance=new THREE.Color(0xebd9c1);
   balance.setRGB(1/balance.r,1/balance.g,1/balance.b);
-  scene.add(horizon);
+  const lake=new THREE.Mesh(new THREE.PlaneGeometry(404,328,52,46).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({color:0x407a7c,roughness:.21,metalness:.39}))
+  lake.name='Blue Gap'
+  scene.add(horizon,lake);
   const plots=new Map();
   let currentI=Infinity,currentJ=Infinity,oldX=NaN,oldZ=NaN;
   let places=[],paths=[],queue=[];
-  function build(i,j) {
-    const plan=roads.plan(i,j);
-    const group=new THREE.Group();
-    group.name='Plot '+key(i,j);
-    const sample=growTerrain(plan,group,mats.ground);
-    const plants={shade:[],palm:[],eucalyptus:[],tea:[],grass:[],bloom:[],marker:[]};
+  let worker,revision=0,pending=false,ready=null,sent=0
+  function stopWorker(){worker?.terminate();worker=null;pending=false;ready=null}
+  try{
+    if(typeof Worker!=='undefined'&&typeof document!=='undefined'){
+      worker=new Worker(new URL('./worker.js',import.meta.url),{type:'module'})
+      worker.onmessage=({data})=>{if(data.revision===revision)ready=data.result}
+      worker.onerror=stopWorker
+    }
+  }catch{stopWorker()}
+  function build(i,j,data){
+    const {plan,field,plants}=data??prepare(roads.seed,version,i,j)
+    const group=new THREE.Group()
+    group.name='Plot '+key(i,j)
+    const sample=sampler(plan,field)
+    addSurface(group,meshBuffer(field.p,field.u,field.tri,field.c),mats.ground,'Hills')
     growRoads(plan,group,mats.road,plants);
-    plantPlot(plan,sample,plants);
     vegetation.populate(group,plants);
     scene.add(group);
-    return {plan,group,sample};
+    const trees=[...plants.shade,...plants.palm,...plants.eucalyptus].map(([x,,z,,scale])=>[plan.cx+x,plan.cz+z,scale*.181])
+    return {plan,group,sample,trees};
   }
   function remove(plot) {
     scene.remove(plot.group);
@@ -403,17 +465,17 @@ export function createLandscape(scene,seed=247) {
       else mesh.geometry.dispose();
     }
   }
-  function update(x,z,originX=0,originZ=0) {
-    horizon.position.set(x-originX,grade(x,z),z-originZ);
-    horizon.rotation.y=0.42*Math.sin(x/2450)+0.36*Math.sin(z/2150);
-    horizon.scale.y=0.98+0.18*Math.sin(z/810+x/1370);
+  function update(x,z,originX=0,originZ=0,{wetness=.65,yaw=0,speed=0,time=0,eco=false}={}) {
+    mats.road.roughness=.92-.51*wetness;mats.road.color.setScalar(1-wetness*.49)
+    horizon.move(x,z,originX,originZ)
+    lake.position.set(422-originX,-10,-276-originZ);lake.visible=version===2&&Math.hypot(x-422,z+276)<750
     if(scene.fog) horizon.material.color.copy(scene.fog.color).multiply(balance);
     const i=ix(x),j=iz(z);
     const shifted=i!==currentI || j!==currentJ;
     if(shifted) {
       const jumping=Math.abs(i-currentI)>1 || Math.abs(j-currentJ)>1;
       currentI=i;currentJ=j;
-      queue=[];
+      queue=[];revision++;pending=false;ready=null;
       for(const [id,plot] of plots) {
         const p=plot.plan;
         if(Math.abs(i-p.i)>2||Math.abs(j-p.j)>2){ remove(plot);plots.delete(id); }
@@ -423,14 +485,23 @@ export function createLandscape(scene,seed=247) {
         if(plots.has(id)) continue;
         // At most 44.45 m/s, the outer strip has >9 s of lead time. Build
         // one plot per frame on a normal crossing, before the fog lifts.
-        if(!jumping && Math.max(Math.abs(a-i),Math.abs(b-j))===2) queue.push([a,b]);
+        if((worker||!jumping) && Math.max(Math.abs(a-i),Math.abs(b-j))===2) queue.push([a,b]);
         else plots.set(id,build(a,b));
       }
+      const lead=clamp(speed*4,0,180)
+      const score=([a,b])=>(a*SIZE-x+Math.sin(yaw)*lead)**2+(b*SIZE+FIRST-z+Math.cos(yaw)*lead)**2
+      queue.sort((a,b)=>score(a)-score(b))
     }
-    const adding=queue.length>0;
-    if(adding) {
-      const [a,b]=queue.shift();
-      plots.set(key(a,b),build(a,b));
+    if(pending&&!ready&&performance.now()-sent>900)stopWorker()
+    const adding=queue.length>0&&(!worker||!!ready)
+    if(adding){
+      const [a,b]=queue.shift()
+      plots.set(key(a,b),build(a,b,ready))
+      pending=false;ready=null
+    }
+    if(worker&&queue.length&&!pending){
+      sent=performance.now();pending=true
+      worker.postMessage([revision,roads.seed,version,...queue[0]])
     }
     if(shifted || adding) {
       places=[]; paths=[];
@@ -462,13 +533,14 @@ export function createLandscape(scene,seed=247) {
       }
     }
   }
-  function ground(x,z) {
+  function ground(x,z,hint,last) {
     const i=ix(x), j=iz(z);
     const plot=plots.get(key(i,j));
     const plan=plot?.plan ?? roads.plan(i,j);
     const offroad=plot?plot.sample(x,z):roadHeight(plan,x,z)-0.057;
     const d=clearance(plan,x,z,true);
     if(d>WIDTH+BORDER+0.65) return offroad;
+    if(version===2&&cut(x,z)>0&&((Number.isFinite(hint)&&hint<grade(x,z)-1.25)||(!Number.isFinite(hint)&&last==='trail')))return offroad
     const t=smooth(clamp((d-WIDTH-BORDER)/0.65));
     return (grade(x,z)+0.005)*(1-t)+offroad*t;
   }
@@ -477,10 +549,22 @@ export function createLandscape(scene,seed=247) {
     return clearance(plots.get(key(i,j))?.plan ?? roads.plan(i,j),x,z,true);
   }
   function dispose(){
-    for(const plot of plots.values()) remove(plot);
+    stopWorker();for(const plot of plots.values()) remove(plot);
     plots.clear();
-    scene.remove(horizon);
+    scene.remove(horizon,lake);lake.geometry.dispose();lake.material.dispose();
     horizon.geometry.dispose(); horizon.material.dispose(); mats.dispose(); vegetation.dispose();
   }
-  return {update,ground,roadDistance,stops:()=>places,nearbyPaths:()=>paths,dispose};
+  function surface(x,z,heightHint,surfaceId){
+    const h=ground(x,z,heightHint,surfaceId),d=roadDistance(x,z),deck=version===2&&cut(x,z)>.03,below=deck&&h<grade(x,z)-1.25,asphalt=!below&&d<WIDTH+.18
+    const elev=asphalt?grade:(a,b)=>ground(a,b,h)
+    const slopeX=(elev(x+.45,z)-elev(x-.45,z))/.9,slopeZ=(elev(x,z+.45)-elev(x,z-.45))/.9
+    const m=Math.hypot(1,slopeX,slopeZ)
+    return {height:h,normal:{x:-slopeX/m,y:1/m,z:-slopeZ/m},grip:asphalt?.98:.56,asphalt,shoulder:d-WIDTH,surfaceId:below?'trail':deck&&asphalt?'bridge':asphalt?'road':'ground'}
+  }
+  function blocked(x,z,r){
+    if(version===2&&basin(x,z)<155+r&&ground(x,z)<-10.15)return true
+    const i=ix(x),j=iz(z)
+    return plots.get(key(i,j))?.trees.some(([tx,tz,rad])=>Math.abs(tx-x)<rad+r&&Math.hypot(tx-x,tz-z)<rad+r)??false
+  }
+  return {update,ground,roadDistance,surface,blocked,region:version===2?district:()=>'Monsoon hills',stats:()=>({tiles:plots.size,queued:queue.length,pending,revision}),stops:()=>places,nearbyPaths:()=>paths,dispose};
 }
