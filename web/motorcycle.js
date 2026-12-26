@@ -59,10 +59,25 @@ function instruments(frame,chrome){
   screen.colorSpace=T.SRGBColorSpace
   const lcd=new T.Mesh(new T.PlaneGeometry(.162,.066),new T.MeshBasicMaterial({map:screen,toneMapped:false}))
   const rim=new T.Mesh(new T.BoxGeometry(.179,.081,.025),new T.MeshStandardMaterial({color:0x1b1c23,roughness:.38}))
-  rim.position.set(0,1.005,-.479)
+  rim.position.set(0,1.038,-.478)
   rim.rotation.x=-.68
   lcd.position.z=.0127
   rim.add(lcd);frame.add(rim)
+  const supports=new T.BufferGeometry()
+  const bars=[]
+  for(const side of [-1,1]){
+    const curve=new T.CatmullRomCurve3([
+      new T.Vector3(.135*side,.944,-.525),
+      new T.Vector3(.109*side,.985,-.524),
+      new T.Vector3(.084*side,1.03,-.525)
+    ])
+    const tube=new T.TubeGeometry(curve,10,.006,8,false)
+    bars.push(...tube.toNonIndexed().attributes.position.array)
+    tube.dispose()
+  }
+  supports.setAttribute('position',new T.Float32BufferAttribute(bars,3))
+  supports.computeVertexNormals()
+  frame.add(new T.Mesh(supports,rim.material))
   let rear,rt,last=-1,prior=''
   const image={value:null},active={value:0}
   chrome.onBeforeCompile=s=>{
@@ -79,7 +94,7 @@ function instruments(frame,chrome){
   }
   chrome.customProgramCacheKey=()=>'rear-glass'
   return (renderer,scene,model,on,eco,bike,pitch,time)=>{
-    active.value=+(on&&!eco)
+    active.value=on&&!eco?1:0
     if(!on){last=-1;return}
     const digits=Math.round(Math.abs(bike.speed)*3.6)
     const bars=Math.round(bike.rpm/350)
@@ -148,12 +163,43 @@ export function mountSport(model,gltf){
   for(const {mesh,key,name} of nodes){
     if(key==='fork'||key==='frontWheel')mesh.geometry.translate(0,-.293,.6825)
     if(key==='rear'||key==='rearWheel')mesh.geometry.translate(0,-.306,-.6825)
+    if(name==='smoke'){
+      // Give the taller touring display room under the windscreen. Keep
+      // the lower lip at the donor fairing while steepening the upper arc.
+      const p=mesh.geometry.attributes.position
+      for(let i=0;i<p.count;i++)p.setZ(i,p.getZ(i)-.085*T.MathUtils.smoothstep(p.getY(i),.965,1.099))
+      mesh.geometry.computeVertexNormals()
+    }
     mesh.geometry.computeBoundingSphere()
     mesh.castShadow=!m[name].transparent;mesh.receiveShadow=true
     mesh.material=m[name];model.mounts[key].add(mesh)
   }
+  // Blend the steering-head correction over the telescoping portion of
+  // each leg. Wheels and mudguard remain attached to the lower fork.
+  const upper=[]
+  for(const {mesh,key,name} of nodes){
+    if(key!=='fork'||!['gold','leather','satin','copper'].includes(name))continue
+    const p=mesh.geometry.attributes.position
+    const rest=p.array.slice()
+    const weights=Float32Array.from({length:p.count},(_,i)=>T.MathUtils.smoothstep(p.getY(i),.21,.544))
+    p.setUsage(T.DynamicDrawUsage)
+    mesh.geometry.boundingSphere.radius+=.21
+    upper.push({p,rest,weights})
+  }
+  const prior=new T.Vector3()
   model.instruments=instruments(model.mounts.frame,m.chrome)
   model.setMotorcycle(({braking,walking})=>{
+    const delta=model.mounts.headOffset
+    if(prior.distanceToSquared(delta)>1e-10){
+      for(const {p,rest,weights} of upper){
+        for(let i=0;i<p.count;i++){
+          const w=weights[i]
+          if(w)p.setXYZ(i,rest[3*i]+delta.x*w,rest[3*i+1]+delta.y*w,rest[3*i+2]+delta.z*w)
+        }
+        p.needsUpdate=true
+      }
+      prior.copy(delta)
+    }
     m.light.emissiveIntensity=walking?.04:braking?4.2:.85
     m.head.emissiveIntensity=walking?.03:1.34
   })

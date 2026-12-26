@@ -1,6 +1,6 @@
 // Generated file list and revision. Run node tools/offline.mjs after changes.
 const prefix='infinite-ride-shell-'
-const release=prefix+'e2e19643335f4ef7'
+const release=prefix+'e6745d28a6781ba3'
 const files=[
   "./",
   "index.html",

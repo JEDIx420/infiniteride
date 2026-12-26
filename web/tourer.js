@@ -1257,6 +1257,9 @@ export function createTourer() {
     socket(frame,name+'Peg',s*.219,.405,.306)
     socket(frame,name+'Pannier',s*.296,.674,.684)
   }
+  // The rider and imported upper fork share a steering head, independent
+  // of suspension movement at the axle. Express its shift in fork space.
+  const headOffset=V()
   const lid=desk.getObjectByName('Laptop lid')
   let opened=0,previous = 0, spin = 0, phase = 0;
   function articulate({off=null,side=0,step=0,unpack=1,walking = false, speed = 0, steer = 0, lean = 0, stride = 0, time = 0,
@@ -1297,6 +1300,11 @@ export function createTourer() {
     const axisY=cos(frame.rotation.x)*sin(frame.rotation.z)*cos(fork.rotation.y)+sin(frame.rotation.x)*sin(fork.rotation.y);
     fork.position.y=.293+ft+.232*(Math.sqrt(Math.max(0,1-axisY*axisY))/(upright*cos(frame.rotation.x))-1);
     rear.position.y+=rt;
+    if(updateBike){
+      const rake=.268
+      headOffset.set(-rake*sin(fork.rotation.y),.293-fork.position.y,rake*(cos(fork.rotation.y)-1))
+    }else headOffset.set(0,0,0)
+    for(const s of sides)sockets[s<0?'leftGrip':'rightGrip'].position.set(.302*s,.644,.309).add(headOffset)
     body.rotation.x=walking?0:frame.rotation.x;
     if(!walking)body.position.y=frame.position.y;
     const effort = Math.min(abs(speed)/40,1);
@@ -1361,7 +1369,7 @@ export function createTourer() {
       } else {
         ankle = V(s*.219,.405,.306);
         if (s === bootSide || speed < 0) ankle.lerp(V(s*.245,.074,.129),stop);
-        hand = V(.302*s,.644,.309).applyQuaternion(fork.quaternion).add(fork.position);
+        hand = sockets[s<0?'leftGrip':'rightGrip'].position.clone().applyQuaternion(fork.quaternion).add(fork.position);
       }
       if(transfer){
         // Hold the planted boot, release the outside grip, sweep over
@@ -1374,7 +1382,7 @@ export function createTourer() {
           ankle.z=.306*(1-S(.4,.61))+.024*sin(PI*q)
         }
         ankle.x+=.132*bootSide*pulse;ankle.y+=.104*Math.max(0,(plant?1:-1)*pulse)
-        hand=V(.302*s,.644,.309).applyQuaternion(fork.quaternion).add(fork.position).applyQuaternion(frame.quaternion);hand.x-=side
+        hand=sockets[s<0?'leftGrip':'rightGrip'].position.clone().applyQuaternion(fork.quaternion).add(fork.position).applyQuaternion(frame.quaternion);hand.x-=side
         hand.lerp(V(.263*s,.826,-.053+.106*s*pulse),release);hand.y+=.203*sin(PI*release)
       }
       solve(legs[i],hip,ankle,V(s*(transfer?.48-.433*S(.38,.7):walking?.047:.48),transfer?.1+.65*rock:.1,-1));
@@ -1427,7 +1435,7 @@ export function createTourer() {
   }
   // Keep the axles, contact geometry and rider sockets intact when an
   // alternate motorcycle arrives. Cargo and stowed gear have their own roots.
-  const mounts={frame,fork,rear,frontWheel,rearWheel,stand,luggage:cargo,stowed}
+  const mounts={frame,fork,rear,frontWheel,rearWheel,stand,luggage:cargo,stowed,headOffset}
   const stock=[frame,fork,rear,frontWheel,rearWheel,stand]
     .flatMap(g=>g.children.filter(child=>child.isMesh))
   let lastPose={},updateBike=null
