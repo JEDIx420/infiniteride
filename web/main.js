@@ -1,6 +1,6 @@
 import { setup } from './scene.js'
 import { createBike, stepBike, STEP } from './dynamics.js'
-import { openStorage, profile, save, Discoveries, sell, work, remember, settle, advance, tripKey, mapKey, checked, trips, newTrip } from './journal.js'
+import { openStorage, reconcile, frameKey, profile, save, Discoveries, sell, work, remember, settle, advance, tripKey, mapKey, checked, trips, newTrip } from './journal.js'
 import { archive,restore } from './archive.js'
 import { weather } from './atmosphere.js'
 import { names,greeting,local } from './places.js'
@@ -27,16 +27,17 @@ function storageError(){
   lossShown=true
 }
 const access=openStorage(storageError)
-const user=profile(notify)
-const durable=await Promise.race([access(tripKey(user)),new Promise(resolve=>setTimeout(resolve,1700))])
-try{if(durable?.revision>user.revision)Object.assign(user,checked(durable))}catch{storageError()}
+const user=await reconcile(profile(notify),access)
 if(!user.revision&&matchMedia('(prefers-reduced-motion: reduce)').matches)user.reduced=true
 for(const r of Object.values(user.receipts))if(r.type==='work')r.closed=true
 const b=Object.assign(createBike(),{x:user.x,z:user.z,yaw:user.yaw,surfaceId:user.surfaceId,height:user.height})
 const w={...user.walk}
 const s={bike:b,walk:w,walking:user.walking,mode:'intro',orbit:0,tilt:0,zoom:46,ev:0,stride:0,pluck:0,braking:false,shelter:0,...weather(user)}
 const here=()=>s.walking?w:b
-const photo=id=>tempPhotos.get(id)||access(id)
+async function photo(id){
+  const blob=tempPhotos.get(id)||await access(frameKey(user,id))||await access(id)
+  if(blob instanceof Blob)return blob
+}
 const log=new Discoveries(access,()=>{if(s.mode==='map')paintMap()},mapKey(user),(...args)=>app.visible(...args))
 function persist(){
   if(s.mode==='intro'||leaving)return
@@ -45,11 +46,13 @@ function persist(){
   log.flush()
   // localStorage is the synchronous unload checkpoint. The matching IndexedDB
   // snapshot includes the ledger, buyer and any pending camera originals.
-  if(!save(user))storageError()
-  const pending=[...tempPhotos]
-  return access.commit(user,pending).then(ok=>{
-    if(ok)for(const [key] of pending)tempPhotos.delete(key)
-    else storageError()
+  const pending=[...tempPhotos],revision=user.revision
+  if(!pending.length&&!save(user))storageError()
+  return access.commit(user,pending.map(([id,blob])=>[frameKey(user,id),blob])).then(ok=>{
+    if(ok){
+      for(const [key] of pending)tempPhotos.delete(key)
+      if(pending.length&&user.revision===revision&&!leaving&&!save(user))storageError()
+    }else storageError()
     return ok
   })
 }
@@ -87,7 +90,7 @@ function bill(now){
   lastWork=now
 }
 function back(){
-  if(s.mode==='intro')return
+  if(leaving||s.mode==='intro')return
   if(s.mode==='work'){
     bill(performance.now())
     if(user.receipts[activityId])user.receipts[activityId].closed=true
@@ -153,7 +156,10 @@ async function journeys(){
     <button id="new">Start a separate trip</button>
     ${previous.map((p,i)=>'<button data-trip="'+i+'">Resume '+p.world+' · '+km(p.km)+'</button>').join('')}
     <button id="trace">${recording?'Download input recording':'Record ride inputs'}</button>`)
-  const reload=p=>{
+  const reload=async p=>{
+    if(leaving)return
+    await persist()
+    if(tempPhotos.size||!await log.flush(true))return storageError()
     if(!save(p))return storageError()
     leaving=true;location.reload()
   }
@@ -171,7 +177,16 @@ async function journeys(){
     $('cancel').onclick=journeys
     $('confirm').onclick=async()=>{
       $('confirm').disabled=true
-      try{await restore(file,access);leaving=true;location.reload()}catch{notify('Could not load this trip. Check the file and available storage.');journeys()}
+      leaving=true
+      $('overlay').inert=true
+      try{
+        await log.flush(true)
+        const result=await restore(file,access)
+        if(result.active)return location.reload()
+        $('overlay').inert=false
+        panel('restore','Saved to browser','Storage full','<p>Trip restored, but switching journeys failed. Free some local storage before reloading.</p>')
+        return
+      }catch{leaving=false;$('overlay').inert=false;notify('Could not load this trip. Check the file and available storage.');journeys()}
     }
   }
   $('trace').onclick=()=>{

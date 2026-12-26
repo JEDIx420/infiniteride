@@ -5,6 +5,7 @@ const prefix='infinite-ride:3:'
 export const worldId=(n=seed,version=2)=>'ghats-'+version+'-1-'+n
 export const profileKey=prefix+worldId()
 export const tripKey=p=>prefix+p.world
+export const frameKey=(p,id)=>tripKey(p)+':image:'+id
 export const mapKey=p=>p.generator===1 ? legacy : tripKey(p)
 export const newTrip=(n=seed,generator=2)=>({
   schema:3,seed:n,generator,catalogue:1,world:worldId(n,generator),revision:0,
@@ -17,14 +18,29 @@ const pose=p=>p&&['x','z','yaw'].every(k=>Number.isFinite(p[k]) && Math.abs(p[k]
 const safeId=id=>typeof id==='string' && /^[\w:.-]{1,150}$/.test(id) && !(id in Object.prototype)
 export function checked(p){
   if(!pose(p)||!pose(p.walk)||p.schema!==3||![1,2].includes(p.generator)||p.catalogue!==1||
-    !Number.isSafeInteger(p.seed)||p.world!==worldId(p.seed,p.generator)||
+    !Number.isSafeInteger(p.seed)||(p.generator===1&&p.seed!==seed)||!Number.isSafeInteger(p.revision)||p.world!==worldId(p.seed,p.generator)||
     !['km','fuel','cash','hour','gigs','day','workHours','revision','steering','roll','clock','volume'].every(k=>Number.isFinite(p[k])&&p[k]>=0)||
     p.clock<1||p.hour>=24||p.fuel>100||p.steering>2||p.roll>1||p.volume>1||
     !['auto','rain','clear','mist'].includes(p.weather)||!['auto','high','eco'].includes(p.quality)||
-    !Array.isArray(p.shots)||!p.shots.every(s=>safeId(s?.id)&&Number.isFinite(s.km)&&typeof s.sold==='boolean')||
+    !Array.isArray(p.shots)||new Set(p.shots.map(s=>s?.id)).size!==p.shots.length||
+    !p.shots.every(s=>safeId(s?.id)&&s.id.startsWith('frame:')&&(!s.world||s.world===p.world)&&Number.isFinite(s.km)&&typeof s.sold==='boolean')||
     ![p.places,p.receipts].every(dict=>dict && typeof dict==='object' && Object.keys(dict).every(k=>safeId(k)&&dict[k]&&typeof dict[k]==='object'))||
     !['walking','muted','leftHand','reduced'].every(k=>typeof p[k]==='boolean')||
     ![1,-1].includes(p.shoulder)) throw Error('Unreadable trip or unknown version')
+  return p
+}
+export async function reconcile(p,access){
+  let key=tripKey(p)
+  try{
+    const last=localStorage.getItem(active)
+    if(/^infinite-ride:3:ghats-[12]-1-\d+$/.test(last))key=last
+  }catch{}
+  for(const id of [key,key+':backup']){
+    try{
+      const durable=checked(await access(id))
+      if(tripKey(durable)===key)return key!==tripKey(p)||durable.revision>p.revision?durable:p
+    }catch{}
+  }
   return p
 }
 export function profile(onError=()=>{}) {
@@ -128,7 +144,15 @@ export function openStorage(onError) {
       try {
         const tx = db.transaction('journal', value === undefined ? 'readonly' : 'readwrite')
         const store = tx.objectStore('journal')
-        const req = value === undefined ? store.get(key) : store.put(value, key)
+        let req
+        if(value instanceof Uint8Array){
+          const read=store.get(key)
+          read.onsuccess=()=>{
+            const merged=value.slice()
+            if(read.result instanceof Uint8Array)for(let i=0;i<128;i++)merged[i]|=read.result[i]
+            req=store.put(merged,key)
+          }
+        }else req=value===undefined?store.get(key):store.put(value,key)
         tx.oncomplete = () => resolve(req.result)
         tx.onabort = () => { onError(); resolve() }
       } catch { onError(); resolve() }
@@ -136,7 +160,7 @@ export function openStorage(onError) {
   }
   // Each checkpoint commits wallet, receipts, exhibits and all supplied
   // originals in one transaction. Never hold a transaction over an await.
-  access.commit=async (p,items=[])=>{
+  access.commit=async (p,items=[],replaceMap=false)=>{
     const snapshot=structuredClone(checked(p)),key=tripKey(p)
     await ready
     if(!db)return false
@@ -145,10 +169,25 @@ export function openStorage(onError) {
         const tx=db.transaction('journal','readwrite'), store=tx.objectStore('journal')
         const read=store.get(key)
         read.onsuccess=()=>{
-          if(read.result?.revision>snapshot.revision){tx.abort();return}
-          if(read.result)store.put(read.result,key+':backup')
-          for(const [k,v] of items)store.put(v,k)
-          store.put(snapshot,key)
+          let prior
+          try{prior=checked(read.result)}catch{}
+          if(prior&&tripKey(prior)===key){
+            if(prior.revision>snapshot.revision){tx.abort();return}
+            store.put(prior,key+':backup')
+          }
+          const write=()=>{
+            for(const [k,v] of items)store.put(v,k)
+            store.put(snapshot,key)
+          }
+          if(!replaceMap)return write()
+          const root=mapKey(p)+':'
+          const cursor=store.openKeyCursor(IDBKeyRange.bound(root,root+'~'))
+          cursor.onsuccess=()=>{
+            const entry=cursor.result
+            if(!entry)return write()
+            if(/^-?\d+:-?\d+$/.test(entry.key.slice(root.length)))store.delete(entry.key)
+            entry.continue()
+          }
         }
         tx.oncomplete=()=>resolve(true)
         tx.onabort=()=>{onError();resolve(false)}
@@ -190,7 +229,7 @@ export class Discoveries {
       page = { writing:false, data: new Uint8Array(128), dirty: false, loaded: false }
       this.pages.set(id, page)
       page.ready=this.access(id).then(old => {
-        if (old) for (let n=0; n<128; n++) page.data[n] |= old[n]
+        if (old instanceof Uint8Array&&old.length===128) for (let n=0; n<128; n++) page.data[n] |= old[n]
         page.loaded = true
         this.onChange()
       })

@@ -35,6 +35,38 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
     console.log('frame samples',perf)
     await writeFile(dir+'/frames.json',JSON.stringify(perf,null,2))
   }
+  if(action==='soak'){
+    const runs=[],start=Date.now()
+    const duration=Number(process.env.SOAK_SECONDS||1800)
+    while(Date.now()-start<duration*1000){
+      const result=await page.evaluate(async()=>{
+        const {app,s,b}=rideQA
+        const {createRoads}=await import('./web/landscape.js')
+        const roads=createRoads(247,2)
+        const gaps=[],t0=performance.now()
+        let last=t0
+        // Follow the northbound centre line in real time. This profiles
+        // streaming and drawing separately from control and rider handling.
+        while(performance.now()-t0<15000){
+          const now=await new Promise(resolve=>requestAnimationFrame(resolve))
+          gaps.push(now-last)
+          b.z-=Math.max(0,now-last)*.018;last=now
+          let j=Math.floor((b.z+132)/288),edge=roads.edge(0,j,false)
+          if(b.z<edge.offset)edge=roads.edge(0,j-1,false)
+          else if((b.z-edge.offset)*edge.scale>=96)edge=roads.edge(0,j+1,false)
+          const f=(b.z-edge.offset)*edge.scale,i=Math.min(95,Math.max(0,Math.floor(f)))
+          const [x,z]=edge.points[i],[u,v]=edge.points[i+1]
+          b.x=x+(u-x)*(f-i);b.yaw=Math.atan2(u-x,v-z)
+        }
+        gaps.sort((a,b)=>a-b)
+        const per=k=>gaps[Math.floor(gaps.length*k)]
+        return {z:b.z,frames:gaps.length,p50:per(.5),p95:per(.95),p99:per(.99),...app.land.stats(),...app.renderer.info.memory,heap:performance.memory?.usedJSHeapSize}
+      })
+      runs.push({...result,seconds:(Date.now()-start)/1000})
+      await writeFile(dir+'/soak.json',JSON.stringify(runs,null,2))
+    }
+    console.log('last window',runs.at(-1));return
+  }
   if(action==='profile'){await measure();return}
   if(action==='views'){
     for(const [label,a] of [['left',-1.57],['right',1.57],['front',Math.PI],['rear',0],['three-quarter',2.22]]){
@@ -109,6 +141,36 @@ export async function exercise({page,snap,action,dir,assert,host,mobile}){
   await click('shutter')
   await page.waitForSelector('#download[href]')
   await snap('review')
+  if(action==='storage'){
+    const check=await page.evaluate(async()=>{
+      const {user,log,photo,access,persist}=rideQA
+      const {restore,archive}=await import('./web/archive.js')
+      const {mapKey,tripKey,frameKey,reconcile}=await import('./web/journal.js')
+      await persist()
+      const blob=await archive(user,access,log,photo)
+      const json=JSON.parse(await blob.text())
+      const temp=mapKey(user)+':400:400'
+      const a=new Uint8Array(128);a[0]=32
+      const b=new Uint8Array(128);b[0]=2
+      await Promise.all([access(temp,a),access(temp,b)])
+      if((await access(temp))[0]!==34)throw Error('Map bit lost')
+      const id=user.shots[0].id
+      const cross='infinite-ride:3:ghats-2-1-42:image:'+id
+      await access(cross,'untouched')
+      const {user:restored,active}=await restore(blob,access)
+      if(!active||await access(temp)||!await access(tripKey(user)+':backup'))throw Error('Replace failed')
+      if((await access(cross))!=='untouched'||!(await access(frameKey(user,id)) instanceof Blob))throw Error('Image scope')
+      const fresh=await reconcile(user,access)
+      if(fresh.revision!==restored.revision)throw Error('Revision lost')
+      const invalid=async value=>{try{await restore(new Blob([JSON.stringify(value)]),access)}catch{return true}return false}
+      if(!await invalid({...json,images:[[id,'/9j/']]}))throw Error('Bad image accepted')
+      if(!await invalid({...json,pages:[json.pages[0],json.pages[0]]}))throw Error('Duplicate map page')
+      Object.assign(user,fresh)
+      return {bytes:blob.size,pages:json.pages.length,images:json.images.length}
+    })
+    console.log('archive verified',check)
+    return
+  }
   await click('close');await click('visit');await click('offer');await click('sell');console.log('sold',await state());await snap('sale')
   assert.ok(Math.abs((await state()).cash-work.cash-250)<.001)
   await click('close');await click('visit');await click('offer')

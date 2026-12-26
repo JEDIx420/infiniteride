@@ -64,3 +64,16 @@ test('migrate a study save without moving roads, recover from corrupted storage'
   assert.throws(()=>checked({...p,weather:'<bad>'}))
   delete globalThis.localStorage
 })
+
+test('archive versions cannot alias other worlds or duplicate frame keys',async()=>{
+  assert.throws(()=>checked(newTrip(123,1)))
+  const p=newTrip()
+  const photo={id:'frame:1',km:0,sold:false}
+  assert.throws(()=>checked({...p,shots:[photo,photo]}))
+  assert.throws(()=>checked({...p,shots:[{...photo,world:'other'}]}))
+  const {reconcile}=await import('../web/journal.js')
+  const prior={...p,revision:19}
+  const late=async k=>k.endsWith(':backup')?prior:{revision:31}
+  assert.deepEqual(await reconcile(p,late),prior)
+  assert.deepEqual(await reconcile(p,async()=>newTrip(1138)),p)
+})
