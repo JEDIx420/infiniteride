@@ -1,33 +1,113 @@
 // Durable player state. Geometry is never persisted or used as discovery evidence.
 export const seed = 247
-const ROOT = 'infinite-ride:2:'
-export const profileKey = ROOT + seed
-export function profile() {
-  const fresh = { x: 0, z: 0, yaw: 0, km: 0, fuel: 100, cash: 18000, hour: 7.4,
-    workHours: 0, gigs: 0, shots: [], muted: false, quality: 'auto' }
+const legacy='infinite-ride:2:247', active='infinite-ride:current'
+const prefix='infinite-ride:3:'
+export const worldId=(n=seed,version=2)=>'ghats-'+version+'-1-'+n
+export const profileKey=prefix+worldId()
+export const tripKey=p=>prefix+p.world
+export const mapKey=p=>p.generator===1 ? legacy : tripKey(p)
+export const newTrip=(n=seed,generator=2)=>({
+  schema:3,seed:n,generator,catalogue:1,world:worldId(n,generator),revision:0,
+  x:0,z:0,yaw:0,km:0,fuel:100,cash:18000,hour:7.4,day:1,workHours:0,
+  gigs:0,shots:[],places:{},receipts:{},muted:false,quality:'auto',
+  walking:false,walk:{x:0,z:0,yaw:0},steering:1,roll:0,reduced:false,
+  leftHand:false,clock:180,weather:'auto',shoulder:1,volume:.85
+})
+const pose=p=>p&&['x','z','yaw'].every(k=>Number.isFinite(p[k]) && Math.abs(p[k])<1e11)
+const safeId=id=>typeof id==='string' && /^[\w:.-]{1,150}$/.test(id) && !(id in Object.prototype)
+export function checked(p){
+  if(!pose(p)||!pose(p.walk)||p.schema!==3||![1,2].includes(p.generator)||p.catalogue!==1||
+    !Number.isSafeInteger(p.seed)||p.world!==worldId(p.seed,p.generator)||
+    !['km','fuel','cash','hour','gigs','day','workHours','revision','steering','roll','clock','volume'].every(k=>Number.isFinite(p[k])&&p[k]>=0)||
+    p.clock<1||p.hour>=24||p.fuel>100||p.steering>2||p.roll>1||p.volume>1||
+    !['auto','rain','clear','mist'].includes(p.weather)||!['auto','high','eco'].includes(p.quality)||
+    !Array.isArray(p.shots)||!p.shots.every(s=>safeId(s?.id)&&Number.isFinite(s.km)&&typeof s.sold==='boolean')||
+    ![p.places,p.receipts].every(dict=>dict && typeof dict==='object' && Object.keys(dict).every(k=>safeId(k)&&dict[k]&&typeof dict[k]==='object'))||
+    !['walking','muted','leftHand','reduced'].every(k=>typeof p[k]==='boolean')||
+    ![1,-1].includes(p.shoulder)) throw Error('Unreadable trip or unknown version')
+  return p
+}
+export function profile(onError=()=>{}) {
   try {
-    const saved = JSON.parse(localStorage.getItem(profileKey))
-    if (saved && ['x', 'z', 'yaw', 'km', 'fuel', 'cash', 'hour'].every(k => Number.isFinite(saved[k])))
-      return { ...fresh, ...saved }
-  } catch { /* Private mode or unreadable previous session. */ }
-  return fresh
+    const key=localStorage.getItem(active)
+    if(key?.startsWith(prefix)){
+      for (const id of [key,key+':backup']) {
+        try {const p=checked(JSON.parse(localStorage.getItem(id)));if(key===tripKey(p))return p}
+        catch {onError('A damaged save was found. Checking the backup.')}
+      }
+    } else if(localStorage.getItem(legacy)) {
+      const p=checked({...newTrip(seed,1),...JSON.parse(localStorage.getItem(legacy))})
+      save(p) // Original profile, image IDs and map pages stay in place.
+      return p
+    }
+  } catch {onError('Local storage unavailable or damaged.')}
+  return newTrip()
 }
 export function save(user) {
-  try { localStorage.setItem(profileKey, JSON.stringify(user)); return true }
-  catch { return false }
+  try {
+    const key=tripKey(user),old=localStorage.getItem(key)
+    if(old) {
+      try { checked(JSON.parse(old));localStorage.setItem(key+':backup',old) }
+      catch { /* Keep the most recent readable backup. */ }
+    }
+    localStorage.setItem(key,JSON.stringify(checked(user)))
+    localStorage.setItem(active,key)
+    return true
+  } catch {return false}
 }
-export function work(user, seconds) {
-  // One minute at a café is one billed in-game hour. No idle/offline catch-up.
-  const hours = seconds / 60
-  user.cash += hours * 750
-  user.workHours += hours
-  user.hour = (user.hour + hours) % 24
+export function trips(){
+  try {
+    return Object.keys(localStorage).filter(k=>k.startsWith(prefix)&&!k.endsWith(':backup')).flatMap(k=>{
+      try {return [checked(JSON.parse(localStorage.getItem(k)))]}catch{return []}
+    })
+  }catch{return []}
 }
-export function sell(user, id) {
-  const shot = user.shots.find(s => s.id === id)
-  if (!shot || shot.sold) return false
-  shot.sold = true
-  user.cash += 250
+export function advance(p,hours){
+  p.day=(p.day||1)+Math.floor((p.hour+hours)/24)
+  p.hour=(p.hour+hours)%24
+}
+export function remember(p,place){
+  return p.places[place.id]??={visits:0,sets:0,prints:0}
+}
+// Settle against cumulative active milliseconds, so checkpoints and pauses
+// never round partial pay twice. All amounts in the ledger are integer paise.
+export function work(p,seconds,id='work'){
+  if(!(seconds>0&&Number.isFinite(seconds)))return
+  const r=((p.receipts??={})[id]??={type:'work',seconds:0,paise:0})
+  if(r.closed)return
+  r.seconds+=seconds
+  const total=Math.round(r.seconds*1250)
+  p.cash=(Math.round(p.cash*100)+total-r.paise)/100
+  r.paise=total
+  p.workHours+=seconds/60
+  advance(p,seconds/60)
+}
+export function settle(p,id,kind,place,notes=0){
+  if(p.receipts[id])return false
+  if(kind==='gig'&&(!(notes>=18)||!['cafe','coffee'].includes(place.kind)))return false
+  if(!({gig:['cafe','coffee'],sleep:['lodge'],coffee:['cafe','coffee'],fuel:['fuel']})[kind]?.includes(place.kind))return false
+  const price=({coffee:-60,sleep:-600,gig:350,fuel:0})[kind]
+  const delta=p.cash+price<0?0:price
+  p.receipts[id]={type:kind,paise:delta*100,place:place.id,day:p.day}
+  p.cash=(Math.round(p.cash*100)+delta*100)/100
+  const mem=remember(p,place)
+  if(kind==='gig'){p.gigs++;mem.sets++}
+  if(kind==='coffee')advance(p,.5)
+  if(kind==='sleep'){p.day++;p.hour=7.15}
+  if(kind==='fuel')p.fuel=100
+  return true
+}
+export function sell(p,id,place) {
+  const shot=p.shots.find(s=>s.id===id),key='print:'+id
+  if(!shot||shot.sold||p.receipts?.[key])return false
+  shot.sold=true
+  p.cash=(Math.round(p.cash*100)+25000)/100
+  if(place){
+    shot.buyer=place.id
+    const mem=remember(p,place)
+    mem.prints++;mem.frame=id
+  }
+  ;(p.receipts??={})[key]={type:'print',paise:25000,place:place?.id}
   return true
 }
 
@@ -54,24 +134,62 @@ export function openStorage(onError) {
       } catch { onError(); resolve() }
     })
   }
+  // Each checkpoint commits wallet, receipts, exhibits and all supplied
+  // originals in one transaction. Never hold a transaction over an await.
+  access.commit=async (p,items=[])=>{
+    const snapshot=structuredClone(checked(p)),key=tripKey(p)
+    await ready
+    if(!db)return false
+    return new Promise(resolve=>{
+      try {
+        const tx=db.transaction('journal','readwrite'), store=tx.objectStore('journal')
+        const read=store.get(key)
+        read.onsuccess=()=>{
+          if(read.result?.revision>snapshot.revision){tx.abort();return}
+          if(read.result)store.put(read.result,key+':backup')
+          for(const [k,v] of items)store.put(v,k)
+          store.put(snapshot,key)
+        }
+        tx.oncomplete=()=>resolve(true)
+        tx.onabort=()=>{onError();resolve(false)}
+      }catch{onError();resolve(false)}
+    })
+  }
+  access.pages=async p=>{
+    await ready
+    if(!db)throw Error('No local journal')
+    return new Promise((resolve,reject)=>{
+      const root=mapKey(p)+':',pages=[]
+      const cursor=db.transaction('journal').objectStore('journal').openCursor(IDBKeyRange.bound(root,root+'~'))
+      cursor.onerror=()=>reject(cursor.error)
+      cursor.onsuccess=()=>{
+        const c=cursor.result
+        if(!c)return resolve(pages)
+        if(c.value instanceof Uint8Array)pages.push([c.key.slice(root.length),Array.from(c.value)])
+        c.continue()
+      }
+    })
+  }
   return access
 }
 
 // 32x32 eight-metre cells per 256 m page. One bit per cell, 128 bytes of payload.
 export class Discoveries {
-  constructor(access, onChange = () => {}) {
+  constructor(access, onChange = () => {}, key=profileKey, visible=()=>true) {
+    this.key=key
+    this.visible=visible
     this.access = access
     this.onChange = onChange
     this.pages = new Map()
     this.px = this.pz = Infinity
   }
   page(i, j) {
-    const id = profileKey + ':' + Math.floor(i/32) + ':' + Math.floor(j/32)
+    const id = this.key + ':' + Math.floor(i/32) + ':' + Math.floor(j/32)
     let page = this.pages.get(id)
     if (!page) {
-      page = { data: new Uint8Array(128), dirty: false, loaded: false }
+      page = { writing:false, data: new Uint8Array(128), dirty: false, loaded: false }
       this.pages.set(id, page)
-      this.access(id).then(old => {
+      page.ready=this.access(id).then(old => {
         if (old) for (let n=0; n<128; n++) page.data[n] |= old[n]
         page.loaded = true
         this.onChange()
@@ -88,6 +206,7 @@ export class Discoveries {
       if (Math.hypot(8*i+4-x, 8*j+4-z) > 23) continue
       const page = this.page(i,j), bit=(j&31)*32+(i&31)
       if (!(page.data[bit>>3] & (1<<(bit&7)))) {
+        if(!this.visible(x,z,8*i+4,8*j+4))continue
         page.data[bit>>3] |= 1<<(bit&7)
         page.dirty = true
       }
@@ -98,15 +217,22 @@ export class Discoveries {
     const bit=(j&31)*32+(i&31)
     return !!(this.page(i,j).data[bit>>3] & (1<<(bit&7)))
   }
-  flush() {
-    for (const [id,page] of this.pages) {
-      if (!page.loaded) continue
-      if (page.dirty) {
-        page.dirty = false
-        this.access(id, page.data.slice()).then(key => {
-          if (key === undefined) page.dirty = true
+  async flush(wait=false) {
+    if(wait)await Promise.all([...this.pages.values()].map(page=>page.ready))
+    const writes=[]
+    for(const [id,page] of this.pages){
+      if(!page.loaded)continue
+      if(page.writing){writes.push(page.writing);continue}
+      if(page.dirty){
+        page.dirty=false
+        page.writing=this.access(id,page.data.slice()).then(key=>{
+          page.writing=false
+          if(key===undefined)page.dirty=true
         })
-      } else if (this.pages.size > 40) this.pages.delete(id)
+        writes.push(page.writing)
+      }else if(this.pages.size>40)this.pages.delete(id)
     }
+    await Promise.all(writes)
+    return ![...this.pages.values()].some(page=>page.dirty)
   }
 }

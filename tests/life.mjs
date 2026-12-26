@@ -1,0 +1,66 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {newTrip,checked,profile,save,tripKey,work,sell,settle,Discoveries,mapKey} from '../web/journal.js'
+const cafe={id:'247:0:0',kind:'cafe'},lodge={id:'247:0:1',kind:'lodge'}
+test('active time and unique receipts survive checkpoints, including the exhibited print',()=>{
+  let p=newTrip()
+  for(let i=0;i<3600;i++){
+    work(p,1/120,'desk')
+    if(i%1200===0)p=checked(JSON.parse(JSON.stringify(p)))
+  }
+  assert.equal(p.cash,18375)
+  p.receipts.desk.closed=true
+  work(p,30,'desk')
+  p.shots.push({id:'frame:1',sold:false,km:0})
+  assert.ok(sell(p,'frame:1',cafe))
+  assert.equal(sell(p,'frame:1',lodge),false)
+  assert.equal(settle(p,'gig','gig',cafe,17),false)
+  assert.ok(settle(p,'gig','gig',cafe,18))
+  assert.equal(settle(p,'gig','gig',cafe,19),false)
+  settle(p,'cup','coffee',cafe)
+  settle(p,'room','sleep',lodge)
+  const restored=checked(JSON.parse(JSON.stringify(p)))
+  assert.equal(restored.cash,18315)
+  assert.equal(restored.places[cafe.id].frame,'frame:1')
+  assert.equal(restored.places[cafe.id].sets,1)
+  assert.equal(restored.day,2)
+})
+test('no income required for lodging, coffee, or fuel',()=>{
+  const p=newTrip()
+  p.cash=p.fuel=0
+  settle(p,'cup','coffee',cafe);settle(p,'room','sleep',lodge)
+  settle(p,'tank','fuel',{id:'pump',kind:'fuel'})
+  assert.equal(p.cash,0);assert.equal(p.fuel,100)
+  assert.equal(p.day,2);assert.equal(p.hour,7.15)
+})
+test('blocked sight lines stay blank, failed writes survive retries and version changes',async()=>{
+  let fail=true
+  const store=new Map(), access=async(k,v)=>{
+    if(!v)return store.get(k)
+    if(!fail){store.set(k,v);return k}
+  }
+  const p=newTrip(),log=new Discoveries(access,()=>{},mapKey(p),(a,b,x)=>x<=4)
+  log.observe(0,0)
+  assert.equal(log.knows(12,0),false)
+  assert.equal(await log.flush(true),false)
+  fail=false
+  assert.ok(await log.flush(true))
+  const old=new Discoveries(access,()=>{},mapKey(newTrip(247,1)))
+  old.knows(0,0);await Promise.resolve()
+  assert.equal(old.knows(0,0),false)
+})
+test('migrate a study save without moving roads, recover from corrupted storage',()=>{
+  const m=new Map()
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)}})
+  const key='infinite-ride:2:247'
+  m.set(key,JSON.stringify({x:42e6,z:-42e6,yaw:0,cash:505}))
+  const p=profile()
+  assert.equal(p.generator,1);assert.equal(p.z,-42e6)
+  assert.ok(m.has(key))
+  p.cash=777;save(p)
+  m.set(tripKey(p),'corrupt')
+  assert.equal(profile().cash,505)
+  assert.throws(()=>checked({...p,shots:[null]}))
+  assert.throws(()=>checked({...p,weather:'<bad>'}))
+  delete globalThis.localStorage
+})

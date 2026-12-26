@@ -18,11 +18,21 @@ export function chart(canvas,p,bike,walk,land,log,names) {
   }
   ctx.lineCap='round';ctx.strokeStyle='#ffe8be';ctx.lineWidth=6;ctx.beginPath()
   for(const path of land.nearbyPaths()){
-    let draw=false
-    for(const [x,z] of path) {
-      if(Math.abs(x-p.x)>190||Math.abs(z-p.z)>190||!log.knows(x,z)){draw=false;continue}
-      if(draw)ctx.lineTo(X(x),Z(z));else ctx.moveTo(X(x),Z(z))
-      draw=true
+    let draw=false,prev
+    for(const point of path) {
+      const [x,z]=point
+      if(prev){
+        const [a,b]=prev,n=Math.ceil(Math.hypot(x-a,z-b)/2)
+        if(Math.abs(x-p.x)<210 && Math.abs(z-p.z)<210){
+          for(let j=0;j<=n;j++){
+            const u=a+(x-a)*j/(n||1),v=b+(z-b)*j/(n||1)
+            if(!log.knows(u,v)){draw=false;continue}
+            if(draw)ctx.lineTo(X(u),Z(v));else ctx.moveTo(X(u),Z(v))
+            draw=true
+          }
+        }else draw=false
+      }
+      prev=point
     }
   }
   ctx.stroke();ctx.font='bold 23px system-ui'
